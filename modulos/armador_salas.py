@@ -371,25 +371,28 @@ def mostrar():
             # Validar si al menos una de las 3 salas de esta categoría tiene jugadores asignados
             if any(len(selecciones_globales.get(sala, [])) > 0 for sala in nombres_salas):
                 
-                # 1. Imprimir los encabezados de las salas lado a lado (ancho fijo de 32 caracteres con separador)
-                encabezados = [pad_visual(f"🏛️ SALA {cat_nombre} {i+1}", 32) + (" | " if i < cantidad - 1 else "") for i in range(cantidad)]
+                # 1. Imprimir los encabezados de las salas lado a lado (ancho ampliado a 44)
+                encabezados = [
+                    pad_visual(f"🏛️ SALA {cat_nombre} {i+1}", 44) + (" | " if i < cantidad - 1 else "") 
+                    for i in range(cantidad)
+                ]
                 resumen_texto += "".join(encabezados) + "\n"
                 
-                # 2. Imprimir los jugadores iterando fila por fila (hasta 8)
+                # 2. Imprimir los jugadores con su clase iterando fila por fila (hasta 8)
                 for i in range(8):
                     fila_texto = ""
                     for x, sala in enumerate(nombres_salas):
                         lista_jugadores = selecciones_globales.get(sala, [])
                         
-                        # Evaluar si hay jugador en este slot o poner "---"
                         if i < len(lista_jugadores):
-                            jugador_str = f"{i+1}. {lista_jugadores[i]}"
+                            jugador_nom = lista_jugadores[i]
+                            clase_jug = datos_jugadores.get(jugador_nom, {}).get('clase', '---')
+                            jugador_str = f"{i+1}. {jugador_nom} ({clase_jug})"
                         else:
                             jugador_str = f"{i+1}. ---"
                         
-                        # Aplicar padding calculando el ancho visual real para evitar empuje de CJK/Emojis
                         if x < cantidad - 1:
-                            fila_texto += pad_visual(jugador_str, 32) + " | "
+                            fila_texto += pad_visual(jugador_str, 44) + " | "
                         else:
                             fila_texto += jugador_str
                             
