@@ -1,3 +1,4 @@
+import os
 import streamlit as st
 import pandas as pd
 import re
@@ -567,3 +568,9 @@ def mostrar():
             disabled=True,
             use_container_width=True
         )
+
+
+try:
+    _loaded_mtime = os.path.getmtime(__file__)
+except OSError:
+    _loaded_mtime = None

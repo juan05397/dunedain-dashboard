@@ -486,3 +486,9 @@ def parsear_telefono(telefono_str):
             return idx, telefono_str[len(code):].strip()
             
     return 0, telefono_str
+
+
+try:
+    _loaded_mtime = os.path.getmtime(__file__)
+except OSError:
+    _loaded_mtime = None

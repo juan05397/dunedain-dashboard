@@ -2,9 +2,37 @@ import os
 import importlib
 import streamlit as st
 from werkzeug.security import check_password_hash, generate_password_hash
+
+# Recargar database si quedó en caché en memoria tras un deploy en Streamlit Cloud
+import database
+try:
+    _db_mtime = os.path.getmtime(database.__file__)
+except OSError:
+    _db_mtime = None
+if (
+    getattr(database, "_loaded_mtime", None) != _db_mtime
+    or not hasattr(database, "obtener_roles")
+    or not hasattr(database, "obtener_ciclo_cerrado_para_fecha")
+):
+    database = importlib.reload(database)
+    st.cache_data.clear()
+
 from database import conectar_bd, obtener_clanes, obtener_clan_por_id
 
-# Importamos todos los módulos
+# Recargar armador_salas antes de asistencia si quedó en caché tras un deploy
+from modulos import armador_salas
+try:
+    _armador_mtime = os.path.getmtime(armador_salas.__file__)
+except OSError:
+    _armador_mtime = None
+if (
+    getattr(armador_salas, "_loaded_mtime", None) != _armador_mtime
+    or not hasattr(armador_salas, "SALAS_OFICIALES")
+    or not hasattr(armador_salas, "MAX_JUGADORES_SALA")
+):
+    armador_salas = importlib.reload(armador_salas)
+
+# Importamos el resto de los módulos
 from modulos import (
     datos_resumen,
     alta_baja,
@@ -12,7 +40,6 @@ from modulos import (
     sanciones,
     estadisticas,
     admin_usuarios,
-    armador_salas,
     ciclo_inmortal,
     admin_clases,
     admin_roles,
