@@ -1,5 +1,6 @@
 import sqlite3
 import os
+from datetime import date, datetime, timedelta
 import streamlit as st
 import pandas as pd
 
@@ -486,6 +487,61 @@ def parsear_telefono(telefono_str):
             return idx, telefono_str[len(code):].strip()
             
     return 0, telefono_str
+
+
+DIAS_PERMITIDOS_JSD = {3, 5, 6}  # 3=Jueves, 5=Sábado, 6=Domingo
+NOMBRES_DIAS_JSD = {3: "Jue", 5: "Sáb", 6: "Dom"}
+
+
+def formatear_fecha_jsd(fecha_obj):
+    if isinstance(fecha_obj, str):
+        fecha_obj = datetime.strptime(fecha_obj, "%Y-%m-%d").date()
+    elif isinstance(fecha_obj, datetime):
+        fecha_obj = fecha_obj.date()
+    prefijo = NOMBRES_DIAS_JSD.get(fecha_obj.weekday(), "")
+    return f"{prefijo} {fecha_obj.strftime('%d/%m/%Y')}".strip()
+
+
+def obtener_opciones_fechas_jsd(fecha_referencia=None, dias_atras=365, dias_adelante=180, fechas_extra=None):
+    ref = fecha_referencia or date.today()
+    if isinstance(ref, str):
+        ref = datetime.strptime(ref, "%Y-%m-%d").date()
+    elif isinstance(ref, datetime):
+        ref = ref.date()
+
+    fechas_set = set()
+    inicio = ref - timedelta(days=dias_atras)
+    fin = ref + timedelta(days=dias_adelante)
+    actual = inicio
+    while actual <= fin:
+        if actual.weekday() in DIAS_PERMITIDOS_JSD:
+            fechas_set.add(actual)
+        actual += timedelta(days=1)
+
+    if fechas_extra:
+        for item in fechas_extra:
+            try:
+                if isinstance(item, date) and not isinstance(item, datetime):
+                    f = item
+                elif isinstance(item, datetime):
+                    f = item.date()
+                elif item:
+                    f = datetime.strptime(str(item).strip()[:10], "%Y-%m-%d").date()
+                else:
+                    continue
+                if f.weekday() in DIAS_PERMITIDOS_JSD:
+                    fechas_set.add(f)
+            except Exception:
+                continue
+
+    fechas_ordenadas = sorted(fechas_set, reverse=True)
+    if not fechas_ordenadas:
+        return [ref], 0
+
+    candidatas_futuras = [f for f in fechas_ordenadas if f >= ref]
+    fecha_defecto = min(candidatas_futuras) if candidatas_futuras else fechas_ordenadas[0]
+    idx_defecto = fechas_ordenadas.index(fecha_defecto)
+    return fechas_ordenadas, idx_defecto
 
 
 try:

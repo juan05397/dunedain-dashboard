@@ -13,6 +13,7 @@ if (
     getattr(database, "_loaded_mtime", None) != _db_mtime
     or not hasattr(database, "obtener_roles")
     or not hasattr(database, "obtener_ciclo_cerrado_para_fecha")
+    or not hasattr(database, "obtener_opciones_fechas_jsd")
 ):
     database = importlib.reload(database)
     st.cache_data.clear()

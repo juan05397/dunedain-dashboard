@@ -6,7 +6,15 @@ import os
 import sys
 import plotly.express as px
 from datetime import date
-from database import conectar_bd, obtener_ciclo_activo, obtener_ciclo_cerrado_para_fecha, obtener_eventos, obtener_roles
+from database import (
+    conectar_bd,
+    obtener_ciclo_activo,
+    obtener_ciclo_cerrado_para_fecha,
+    obtener_eventos,
+    obtener_roles,
+    formatear_fecha_jsd,
+    obtener_opciones_fechas_jsd
+)
 from modulos.armador_salas import SALAS_OFICIALES, MAX_JUGADORES_SALA, normalizar_sala_db
 
 
@@ -39,6 +47,24 @@ def obtener_miembros_asistencia(evento_id, fecha_str, clan_id=None, incluir_inac
     df = pd.read_sql_query(query_miembros, conexion, params=(int(evento_id), str(fecha_str), int(clan_id), int(clan_id)))
     conexion.close()
     return df
+
+
+@st.cache_data(ttl=60)
+def obtener_fechas_asistencia_clan(clan_id=None):
+    if clan_id is None:
+        try:
+            clan_id = st.session_state.get('clan_id', 1)
+        except Exception:
+            clan_id = 1
+    conexion = conectar_bd()
+    cursor = conexion.cursor()
+    cursor.execute(
+        "SELECT DISTINCT fecha FROM asistencia WHERE COALESCE(clan_id, 1) = ? ORDER BY fecha DESC",
+        (int(clan_id),)
+    )
+    fechas = [r[0] for r in cursor.fetchall() if r[0] is not None]
+    conexion.close()
+    return fechas
 
 
 @st.cache_data(ttl=60)
@@ -89,7 +115,18 @@ def mostrar():
         evento_seleccionado = st.selectbox(
             "Evento a gestionar:", df_eventos['nombre'] if not df_eventos.empty else ["Sin eventos"])
     with col_ev2:
-        fecha_evento = st.date_input("Fecha del Evento:", date.today())
+        try:
+            fechas_hist_clan = obtener_fechas_asistencia_clan(clan_id_actual)
+        except Exception:
+            fechas_hist_clan = []
+        fechas_jsd, idx_jsd = obtener_opciones_fechas_jsd(fechas_extra=fechas_hist_clan)
+        fecha_evento = st.selectbox(
+            "Fecha del Evento:",
+            options=fechas_jsd,
+            index=idx_jsd,
+            format_func=formatear_fecha_jsd,
+            key="asistencia_fecha_evento_jsd"
+        )
     with col_ev3:
         st.text_input("Ciclo Activo:", value=f"Ciclo {ciclo_id} (Desde: {ciclo_activo[1]})", disabled=True)
 
@@ -202,6 +239,24 @@ def mostrar():
             # Ajustar la numeración de los registros iniciando desde 1 y agregar la columna "Num Activo"
             df_miembros.insert(0, "Num Activo", range(1, len(df_miembros) + 1))
 
+            contexto_grilla = f"{clan_id_actual}_{int(evento_id)}_{str(fecha_evento)}"
+            if not es_solo_consulta:
+                if (
+                    st.session_state.get("asistencia_override_ctx") == contexto_grilla
+                    and "asistencia_df_override" in st.session_state
+                ):
+                    df_base_editor = st.session_state["asistencia_df_override"].copy()
+                    for val_sala_ov in df_base_editor["Sala de Guerra"].unique():
+                        if val_sala_ov not in opciones_sala:
+                            opciones_sala.append(val_sala_ov)
+                    for val_rol_ov in df_base_editor["Rol"].unique():
+                        if val_rol_ov not in opciones_rol:
+                            opciones_rol.append(val_rol_ov)
+                else:
+                    st.session_state.pop("asistencia_df_override", None)
+                    st.session_state.pop("asistencia_override_ctx", None)
+                    df_base_editor = df_miembros
+
             config_columnas = {
                 "miembro_id": None,  # Oculta la columna del ID de miembro
                 "Num Activo": st.column_config.NumberColumn("Num Activo", disabled=True, format="%d"),
@@ -237,13 +292,14 @@ def mostrar():
                 )
                 df_resumen = df_miembros
             else:
+                editor_ver = st.session_state.get("asistencia_editor_version", 0)
                 df_editado = st.data_editor(
-                    df_miembros,
+                    df_base_editor,
                     column_config=config_columnas,
                     disabled=["Num Activo", "Nombre", "Clase", "Resonancia", "IC"],
                     use_container_width=True,
                     hide_index=True,
-                    key="editor_asistencia_salas_grid"
+                    key=f"editor_asistencia_salas_grid_{contexto_grilla}_v{editor_ver}"
                 )
                 df_resumen = df_editado
 
@@ -368,6 +424,9 @@ def mostrar():
                         conexion_save.commit()
                         conexion_save.close()
                         st.cache_data.clear()
+                        st.session_state.pop("asistencia_df_override", None)
+                        st.session_state.pop("asistencia_override_ctx", None)
+                        st.session_state["asistencia_editor_version"] = st.session_state.get("asistencia_editor_version", 0) + 1
 
                         st.success("✅ Asistencia y distribución de salas guardadas con éxito.")
 
@@ -379,6 +438,14 @@ def mostrar():
                         st.rerun()
                     except Exception as e:
                         st.error(f"Error técnico al guardar los datos: {e}")
+
+            if not es_solo_consulta and st.button("Voto Masivo", use_container_width=True):
+                df_voto_masivo = df_editado.copy()
+                df_voto_masivo["Intención de Voto"] = "SÍ PUEDO"
+                st.session_state["asistencia_df_override"] = df_voto_masivo
+                st.session_state["asistencia_override_ctx"] = contexto_grilla
+                st.session_state["asistencia_editor_version"] = st.session_state.get("asistencia_editor_version", 0) + 1
+                st.rerun()
         else:
             st.warning("No hay miembros activos registrados en la base de datos.")
 

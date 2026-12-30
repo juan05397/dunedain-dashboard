@@ -2,7 +2,17 @@ import streamlit as st
 import sqlite3
 import pandas as pd
 from datetime import date
-from database import conectar_bd, OPCIONES_TELEFONO, parsear_telefono, obtener_roster_activos, obtener_clases, obtener_clanes, rotar_miembro_clan
+from database import (
+    conectar_bd,
+    OPCIONES_TELEFONO,
+    parsear_telefono,
+    obtener_roster_activos,
+    obtener_clases,
+    obtener_clanes,
+    rotar_miembro_clan,
+    formatear_fecha_jsd,
+    obtener_opciones_fechas_jsd
+)
 
 
 def normalizar_clase(nombre_clase, clases_db=None):
@@ -167,8 +177,14 @@ def mostrar():
                         with col_b:
                             ic_nuevo = st.number_input(
                                 "Índice de Combate (IC):", min_value=0, step=10)
-                            fecha_ingreso = st.date_input(
-                                "Fecha de Ingreso:", date.today())
+                            fechas_jsd_alta, idx_jsd_alta = obtener_opciones_fechas_jsd()
+                            fecha_ingreso = st.selectbox(
+                                "Fecha de Ingreso:",
+                                options=fechas_jsd_alta,
+                                index=idx_jsd_alta,
+                                format_func=formatear_fecha_jsd,
+                                key="alta_fecha_ingreso_jsd"
+                            )
 
                         check_wa = st.checkbox("¿Está en WhatsApp?")
                         check_disc = st.checkbox("¿Está en Discord?")
@@ -217,7 +233,14 @@ def mostrar():
             with st.form("form_baja"):
                 miembro_baja = st.selectbox(
                     "Seleccionar Miembro:", df_activos['nombre'], key="select_baja_ind")
-                fecha_baja = st.date_input("Fecha de Baja:", date.today())
+                fechas_jsd_baja, idx_jsd_baja = obtener_opciones_fechas_jsd()
+                fecha_baja = st.selectbox(
+                    "Fecha de Baja:",
+                    options=fechas_jsd_baja,
+                    index=idx_jsd_baja,
+                    format_func=formatear_fecha_jsd,
+                    key="baja_fecha_baja_jsd"
+                )
                 motivo_baja = st.text_area("Motivo de la baja:").strip()
                 es_veto = st.checkbox("🚨 Agregar a Vetados (Definitiva)")
                 if st.form_submit_button("❌ Procesar Baja"):
