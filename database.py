@@ -76,6 +76,12 @@ def preparar_db():
             )
         ''')
         cursor.execute('''
+            CREATE TABLE IF NOT EXISTS roles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nombre TEXT UNIQUE NOT NULL
+            )
+        ''')
+        cursor.execute('''
             CREATE TABLE IF NOT EXISTS alias_whatsapp (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 whatsapp_name TEXT UNIQUE,
@@ -161,7 +167,8 @@ def preparar_db():
                 ("reduccion_recuperacion", "TEXT"),
                 ("duracion_beneficiosos", "TEXT"),
                 ("rango_sombra", "TEXT"),
-                ("clan_id", "INTEGER DEFAULT 1")
+                ("clan_id", "INTEGER DEFAULT 1"),
+                ("ipvp", "REAL DEFAULT 0.0")
             ]
             for col_name, col_type in columnas_nuevas:
                 if col_name.lower() not in columnas_existentes:
@@ -171,6 +178,7 @@ def preparar_db():
                         pass
             # Asegurar que miembros sin clan asignado apunten al Clan 1
             cursor.execute("UPDATE miembros SET clan_id = 1 WHERE clan_id IS NULL")
+            cursor.execute("UPDATE miembros SET ipvp = 0.0 WHERE ipvp IS NULL")
         conn.commit()
         conn.close()
     except Exception:
@@ -335,7 +343,7 @@ def obtener_roster_activos(clan_id=None):
             clan_id = 1
     conexion = conectar_bd()
     df = pd.read_sql_query(
-        "SELECT id, nombre, clase, resonancia, ic, telefono, clan_id FROM miembros WHERE estado='Activo' AND clan_id = ? ORDER BY nombre",
+        "SELECT id, nombre, clase, resonancia, COALESCE(ipvp, 0.0) AS ipvp, ic, telefono, clan_id FROM miembros WHERE estado='Activo' AND clan_id = ? ORDER BY nombre",
         conexion,
         params=(int(clan_id),)
     )
@@ -360,6 +368,14 @@ def obtener_clases():
 
 
 @st.cache_data(ttl=60)
+def obtener_roles():
+    conexion = conectar_bd()
+    df = pd.read_sql_query("SELECT id, nombre FROM roles ORDER BY id", conexion)
+    conexion.close()
+    return df
+
+
+@st.cache_data(ttl=60)
 def obtener_ciclo_activo(clan_id=None):
     if clan_id is None:
         try:
@@ -375,6 +391,56 @@ def obtener_ciclo_activo(clan_id=None):
     res = cursor.fetchone()
     conn.close()
     return res
+
+
+@st.cache_data(ttl=60)
+def obtener_ciclo_cerrado_para_fecha(fecha_str, evento_id=None, clan_id=None):
+    if clan_id is None:
+        try:
+            clan_id = st.session_state.get('clan_id', 1)
+        except Exception:
+            clan_id = 1
+    fecha_str = str(fecha_str)
+    conn = conectar_bd()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT COALESCE(numero_ciclo, id) AS num, fecha_desde, fecha_hasta
+        FROM ciclos_inmortales
+        WHERE estado = 'Finalizado' AND COALESCE(clan_id, 1) = ?
+        ORDER BY COALESCE(numero_ciclo, id) DESC
+        """,
+        (int(clan_id),)
+    )
+    ciclos_cerrados = cursor.fetchall()
+
+    # Chequeo 1: la fecha cae dentro del rango de un ciclo finalizado
+    for num, f_desde, f_hasta in ciclos_cerrados:
+        if f_desde and f_hasta and f_desde <= fecha_str <= f_hasta:
+            conn.close()
+            return f"Ciclo {num} ({f_desde} a {f_hasta})"
+
+    # Chequeo 2: existen registros en asistencia para ese evento/fecha asociados a un ciclo finalizado
+    if evento_id is not None and ciclos_cerrados:
+        mapa_cerrados = {
+            f"Ciclo {num}": f"Ciclo {num} ({f_desde} a {f_hasta})"
+            for num, f_desde, f_hasta in ciclos_cerrados
+        }
+        cursor.execute(
+            """
+            SELECT DISTINCT ciclo
+            FROM asistencia
+            WHERE evento_id = ? AND fecha = ? AND COALESCE(clan_id, 1) = ?
+            """,
+            (int(evento_id), fecha_str, int(clan_id))
+        )
+        for (ciclo_reg,) in cursor.fetchall():
+            if ciclo_reg in mapa_cerrados:
+                conn.close()
+                return mapa_cerrados[ciclo_reg]
+
+    conn.close()
+    return None
 
 
 OPCIONES_TELEFONO = [

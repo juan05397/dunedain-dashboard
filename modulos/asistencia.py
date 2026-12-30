@@ -6,31 +6,34 @@ import os
 import sys
 import plotly.express as px
 from datetime import date
-from database import conectar_bd, obtener_ciclo_activo, obtener_eventos
-from modulos.armador_salas import normalizar_sala_db
+from database import conectar_bd, obtener_ciclo_activo, obtener_ciclo_cerrado_para_fecha, obtener_eventos, obtener_roles
+from modulos.armador_salas import SALAS_OFICIALES, MAX_JUGADORES_SALA, normalizar_sala_db
 
 
 @st.cache_data(ttl=60)
-def obtener_miembros_asistencia(evento_id, fecha_str, clan_id=None):
+def obtener_miembros_asistencia(evento_id, fecha_str, clan_id=None, incluir_inactivos_con_registro=False):
     if clan_id is None:
         try:
             clan_id = st.session_state.get('clan_id', 1)
         except Exception:
             clan_id = 1
     conexion = conectar_bd()
-    query_miembros = """
+    filtro_estado = "(m.estado = 'Activo' OR a.id IS NOT NULL)" if incluir_inactivos_con_registro else "m.estado = 'Activo'"
+    query_miembros = f"""
         SELECT 
             m.id AS miembro_id,
             m.nombre AS Nombre,
             m.clase AS Clase,
             m.resonancia AS Resonancia,
+            COALESCE(m.ipvp, 0.0) AS iPVP,
+            m.ic AS IC,
             a.intencion,
             a.sala_asignada,
             a.habilidad,
             a.asistio_realmente
         FROM miembros m
         LEFT JOIN asistencia a ON m.id = a.miembro_id AND a.evento_id = ? AND a.fecha = ? AND COALESCE(a.clan_id, m.clan_id) = ?
-        WHERE m.estado = 'Activo' AND m.clan_id = ?
+        WHERE {filtro_estado} AND m.clan_id = ?
         ORDER BY m.nombre
     """
     df = pd.read_sql_query(query_miembros, conexion, params=(int(evento_id), str(fecha_str), int(clan_id), int(clan_id)))
@@ -125,87 +128,137 @@ def mostrar():
     # --- TAB 1: CARGA DE ASISTENCIA Y SALAS ---
     with tab_carga:
         st.subheader("Planilla de Control de Asistencia y Distribución de Salas")
-        st.info("💡 Haz doble clic sobre 'Intención de Voto', 'Sala de Guerra' o 'Asistencia Real' para editar los campos.")
 
-        # Obtener los datos actuales de los miembros activos y cruzar con su asistencia
+        # Verificar si la fecha seleccionada corresponde a un ciclo cerrado (modo solo consulta)
         try:
-            df_miembros = obtener_miembros_asistencia(int(evento_id), str(fecha_evento))
+            ciclo_cerrado_info = obtener_ciclo_cerrado_para_fecha(str(fecha_evento), int(evento_id), clan_id_actual)
+        except Exception as e:
+            st.error(f"Error al verificar el estado del ciclo para esta fecha: {e}")
+            ciclo_cerrado_info = None
+        es_solo_consulta = ciclo_cerrado_info is not None
+
+        if es_solo_consulta:
+            st.warning(
+                f"🔒 **Modo Solo Consulta:** La fecha seleccionada corresponde a un ciclo cerrado (**{ciclo_cerrado_info}**). Los datos solo se pueden visualizar y no admiten cambios."
+            )
+        else:
+            st.info("💡 Haz doble clic sobre 'iPVP', 'Intención de Voto', 'Sala de Guerra', 'Rol' o 'Asistencia Real' para editar los campos.")
+
+        # Cargar roles dinámicos desde la base de datos
+        try:
+            df_roles = obtener_roles()
+            roles_bd = df_roles["nombre"].dropna().astype(str).tolist() if not df_roles.empty else []
+        except Exception as e:
+            st.error(f"Error al cargar los roles: {e}")
+            roles_bd = []
+
+        if not es_solo_consulta and not roles_bd:
+            st.info("ℹ️ Aún no hay roles creados. Un administrador puede agregarlos en el módulo **🎭 Administrar Roles**.")
+
+        # Obtener los datos actuales de los miembros y cruzar con su asistencia
+        try:
+            df_miembros = obtener_miembros_asistencia(
+                int(evento_id),
+                str(fecha_evento),
+                clan_id_actual,
+                incluir_inactivos_con_registro=es_solo_consulta
+            )
         except Exception as e:
             st.error(f"Error al obtener los miembros: {e}")
             df_miembros = pd.DataFrame()
 
         if not df_miembros.empty:
             # Mapear valores de base de datos a UI
+            df_miembros["iPVP"] = pd.to_numeric(df_miembros["iPVP"], errors="coerce").fillna(0.0).round(3)
+            df_miembros["IC"] = pd.to_numeric(df_miembros["IC"], errors="coerce").fillna(0).astype(int)
             df_miembros["Intención de Voto"] = df_miembros["intencion"].map(db_to_ui_intencion).fillna("NO VOTO")
             df_miembros["Sala de Guerra"] = df_miembros["sala_asignada"].apply(lambda x: normalizar_sala_db(x) if pd.notna(x) and x else "No asignado")
-            df_miembros["Habilidad"] = df_miembros["habilidad"].fillna("Seleccione")
+            df_miembros["Rol"] = df_miembros["habilidad"].apply(
+                lambda x: str(x).strip() if pd.notna(x) and str(x).strip() != "" else "Seleccione"
+            )
             df_miembros["Asistencia Real"] = df_miembros["asistio_realmente"].apply(lambda x: True if x == 1 else False)
+
+            # Construir opciones de Sala de Guerra preservando valores históricos si existen
+            opciones_sala = ["No asignado"] + SALAS_OFICIALES
+            for val_sala_hist in df_miembros["Sala de Guerra"].unique():
+                if val_sala_hist not in opciones_sala:
+                    opciones_sala.append(val_sala_hist)
+
+            # Construir opciones de Rol preservando valores históricos de la fecha consultada
+            opciones_rol = ["Seleccione"] + roles_bd
+            for val_hist in df_miembros["Rol"].unique():
+                if val_hist not in opciones_rol:
+                    opciones_rol.append(val_hist)
 
             # Dropear columnas temporales de BD
             df_miembros = df_miembros.drop(columns=["intencion", "sala_asignada", "habilidad", "asistio_realmente"])
 
-            # Asegurar el orden de las columnas para st.data_editor
-            df_miembros = df_miembros[["miembro_id", "Nombre", "Clase", "Resonancia", "Intención de Voto", "Sala de Guerra", "Habilidad", "Asistencia Real"]]
-            
+            # Asegurar el orden de las columnas
+            df_miembros = df_miembros[[
+                "miembro_id", "Nombre", "Clase", "Resonancia", "iPVP", "IC",
+                "Intención de Voto", "Sala de Guerra", "Rol", "Asistencia Real"
+            ]]
+
             # Ajustar la numeración de los registros iniciando desde 1 y agregar la columna "Num Activo"
             df_miembros.insert(0, "Num Activo", range(1, len(df_miembros) + 1))
 
-            # Mostrar st.data_editor configurado
-            df_editado = st.data_editor(
-                df_miembros,
-                column_config={
-                    "miembro_id": None,  # Oculta la columna del ID de miembro
-                    "Num Activo": st.column_config.NumberColumn("Num Activo", disabled=True, format="%d"),
-                    "Nombre": st.column_config.TextColumn("Nombre / Jugador", disabled=True),
-                    "Clase": st.column_config.TextColumn("Clase", disabled=True),
-                    "Resonancia": st.column_config.NumberColumn("Resonancia", disabled=True),
-                    "Intención de Voto": st.column_config.SelectboxColumn(
-                        "Intención de Voto",
-                        options=["NO VOTO", "SÍ PUEDO", "NO PUEDO", "NO ASEGURO"],
-                        required=True
-                    ),
-                    "Sala de Guerra": st.column_config.SelectboxColumn(
-                        "Sala de Guerra",
-                        options=[
-                            "No asignado",
-                            "1 (SUBLIME)", "2 (SUBLIME)", "3 (SUBLIME)",
-                            "1 (EMINENTE)", "2 (EMINENTE)", "3 (EMINENTE)",
-                            "1 (CELEBRE)", "2 (CELEBRE)", "3 (CELEBRE)",
-                            "1 (IMPONENTE)", "2 (IMPONENTE)", "3 (IMPONENTE)"
-                        ],
-                        required=True
-                    ),
-                    "Habilidad": st.column_config.SelectboxColumn(
-                        "Habilidad",
-                        options=[
-                            "Seleccione",
-                            "🏹 Arma de Asedio", "💨 Bendición de Impulso", "🛡️ Escudo de la Justicia", 
-                            "☄️ Fulgor del Verdugo", "🗿 Llamada del Guardián", "🪨 Macumba de Roca", 
-                            "👁️ Marca de la Angustia", "🌑 Oscuridad Menguada"
-                        ],
-                        required=True
-                    ),
-                    "Asistencia Real": st.column_config.CheckboxColumn("Asistencia Real", default=False)
-                },
-                disabled=["Num Activo", "Nombre", "Clase", "Resonancia"],
-                use_container_width=True,
-                hide_index=True,
-                key="editor_asistencia_salas_grid"
-            )
+            config_columnas = {
+                "miembro_id": None,  # Oculta la columna del ID de miembro
+                "Num Activo": st.column_config.NumberColumn("Num Activo", disabled=True, format="%d"),
+                "Nombre": st.column_config.TextColumn("Nombre / Jugador", disabled=True),
+                "Clase": st.column_config.TextColumn("Clase", disabled=True),
+                "Resonancia": st.column_config.NumberColumn("Resonancia", disabled=True, format="%d"),
+                "iPVP": st.column_config.NumberColumn("iPVP", min_value=0.0, step=0.001, format="%.3f"),
+                "IC": st.column_config.NumberColumn("IC", disabled=True, format="%d"),
+                "Intención de Voto": st.column_config.SelectboxColumn(
+                    "Intención de Voto",
+                    options=["NO VOTO", "SÍ PUEDO", "NO PUEDO", "NO ASEGURO"],
+                    required=True
+                ),
+                "Sala de Guerra": st.column_config.SelectboxColumn(
+                    "Sala de Guerra",
+                    options=opciones_sala,
+                    required=True
+                ),
+                "Rol": st.column_config.SelectboxColumn(
+                    "Rol",
+                    options=opciones_rol,
+                    required=True
+                ),
+                "Asistencia Real": st.column_config.CheckboxColumn("Asistencia Real", default=False)
+            }
+
+            if es_solo_consulta:
+                st.dataframe(
+                    df_miembros,
+                    column_config=config_columnas,
+                    use_container_width=True,
+                    hide_index=True
+                )
+                df_resumen = df_miembros
+            else:
+                df_editado = st.data_editor(
+                    df_miembros,
+                    column_config=config_columnas,
+                    disabled=["Num Activo", "Nombre", "Clase", "Resonancia", "IC"],
+                    use_container_width=True,
+                    hide_index=True,
+                    key="editor_asistencia_salas_grid"
+                )
+                df_resumen = df_editado
 
             # --- CONTADOR DE VOTOS EN TIEMPO REAL ---
-            if df_editado is not None and not df_editado.empty:
+            if df_resumen is not None and not df_resumen.empty:
                 st.write("")
                 st.markdown("##### 📊 Resumen de Respuestas y Asistencia en Tiempo Real")
-                
-                # Obtener conteos dinámicos
-                votos = df_editado["Intención de Voto"].value_counts()
+
+                votos = df_resumen["Intención de Voto"].value_counts()
                 si_puedo = int(votos.get("SÍ PUEDO", 0))
                 no_puedo = int(votos.get("NO PUEDO", 0))
                 no_aseguro = int(votos.get("NO ASEGURO", 0))
                 no_voto = int(votos.get("NO VOTO", 0))
-                asistencia_real = int(df_editado["Asistencia Real"].sum())
-                
+                asistencia_real = int(df_resumen["Asistencia Real"].sum())
+
                 col_v1, col_v2, col_v3, col_v4, col_v5 = st.columns(5)
                 with col_v1:
                     st.metric("🟢 SÍ PUEDO", si_puedo)
@@ -217,30 +270,30 @@ def mostrar():
                     st.metric("⚪ NO VOTO", no_voto)
                 with col_v5:
                     st.metric("✅ ASISTIERON", asistencia_real)
-                
+
                 st.write("")
 
-            # Botón de guardar
-            if st.button("💾 Actualizar y Guardar Asistencia y Salas", type="primary", use_container_width=True):
-                # 1. Validación de Salas: máximo 8 jugadores por sala (excluyendo "No asignado")
+            # Botón de guardar (oculto en modo solo consulta)
+            if not es_solo_consulta and st.button("💾 Actualizar y Guardar Asistencia y Salas", type="primary", use_container_width=True):
+                # 1. Validación de Salas: máximo 16 jugadores por sala (excluyendo "No asignado")
                 room_counts = df_editado[df_editado["Sala de Guerra"] != "No asignado"]["Sala de Guerra"].value_counts()
                 exceeded_rooms = []
                 for room, count in room_counts.items():
-                    if count > 8:
-                        exceeded_rooms.append(f"**{room}** (tiene {count} jugadores asignados, máximo 8)")
+                    if count > MAX_JUGADORES_SALA:
+                        exceeded_rooms.append(f"**{room}** (tiene {count} jugadores asignados, máximo {MAX_JUGADORES_SALA})")
 
-                # 2. Validación de Habilidad: obligatoria si tiene Sala asignada
-                missing_skills = df_editado[(df_editado["Sala de Guerra"] != "No asignado") & (df_editado["Habilidad"] == "Seleccione")]["Nombre"].tolist()
+                # 2. Validación de Rol: obligatorio si tiene Sala asignada
+                missing_roles = df_editado[(df_editado["Sala de Guerra"] != "No asignado") & (df_editado["Rol"] == "Seleccione")]["Nombre"].tolist()
 
                 if exceeded_rooms:
-                    st.error("🚫 **El guardado se ha bloqueado porque las siguientes salas superan el límite de 8 jugadores:**\n\n" + "\n".join([f"- {r}" for r in exceeded_rooms]))
-                elif missing_skills:
-                    st.error("🚫 Guardado bloqueado: Los siguientes jugadores tienen Sala asignada pero falta su Habilidad:\n" + ", ".join(missing_skills))
+                    st.error(f"🚫 **El guardado se ha bloqueado porque las siguientes salas superan el límite de {MAX_JUGADORES_SALA} jugadores:**\n\n" + "\n".join([f"- {r}" for r in exceeded_rooms]))
+                elif missing_roles:
+                    st.error("🚫 Guardado bloqueado: Los siguientes jugadores tienen Sala asignada pero falta su Rol:\n" + ", ".join(missing_roles))
                 else:
                     try:
                         conexion_save = conectar_bd()
                         cursor_save = conexion_save.cursor()
-                        
+
                         # Paso A: Precálculo de Inasistencias en Bloque
                         cursor_save.execute(
                             "SELECT miembro_id, COUNT(*) FROM asistencia WHERE ciclo = ? AND COALESCE(clan_id, 1) = ? AND asistio_realmente = 0 AND (evento_id != ? OR fecha != ?) GROUP BY miembro_id",
@@ -258,37 +311,45 @@ def mostrar():
                         warnings_list = []
                         datos_insert = []
                         datos_update = []
-                        
+                        datos_ipvp_update = []
+
                         # Paso C: Preparación en Memoria
                         for index, row in df_editado.iterrows():
                             miembro_id = int(row['miembro_id'])
                             jugador = row['Nombre']
                             intencion_ui = row['Intención de Voto']
                             sala_ui = row['Sala de Guerra']
-                            habilidad_ui = row['Habilidad']
+                            rol_ui = row['Rol']
                             asistencia_ui = row['Asistencia Real']
-                            
+                            ipvp_val = round(float(row['iPVP']), 3) if pd.notna(row['iPVP']) else 0.0
+                            datos_ipvp_update.append((ipvp_val, miembro_id))
+
                             # Mapear de regreso a formato de base de datos
                             intencion_db = ui_to_db_intencion.get(intencion_ui, 'No votó')
                             sala_db = sala_ui
-                            habilidad_db = habilidad_ui
+                            habilidad_db = rol_ui
                             asistio_realmente_db = 1 if asistencia_ui else 0
-                            
+
                             # Si no asistió, verificar cuántas inasistencias acumuladas posee en el ciclo activo
                             if not asistencia_ui:
                                 inasistencias_previas = dict_inasistencias.get(miembro_id, 0)
                                 total_inasistencias = inasistencias_previas + 1
                                 if total_inasistencias >= 3:
                                     warnings_list.append(f"⚠️ **{jugador}** acumula **{total_inasistencias}** inasistencias en el ciclo activo.")
-                            
+
                             # Clasificar registro
                             id_asistencia = dict_existentes.get(miembro_id)
                             if id_asistencia is not None:
                                 datos_update.append((intencion_db, sala_db, habilidad_db, asistio_realmente_db, id_asistencia))
                             else:
                                 datos_insert.append((miembro_id, int(evento_id), ciclo, str(fecha_evento), intencion_db, sala_db, habilidad_db, asistio_realmente_db, clan_id_actual))
-                        
+
                         # Paso D: Ejecución Bulk
+                        if datos_ipvp_update:
+                            cursor_save.executemany(
+                                "UPDATE miembros SET ipvp = ? WHERE id = ?",
+                                datos_ipvp_update
+                            )
                         if datos_update:
                             cursor_save.executemany(
                                 """UPDATE asistencia 
@@ -303,18 +364,18 @@ def mostrar():
                                    VALUES (?, ?, ?, ?, 'Procesado', ?, ?, ?, ?, ?)""",
                                 datos_insert
                             )
-                        
+
                         conexion_save.commit()
                         conexion_save.close()
                         st.cache_data.clear()
-                        
+
                         st.success("✅ Asistencia y distribución de salas guardadas con éxito.")
-                        
+
                         # Disparar alertas de inasistencia acumuladas (si existen)
                         if warnings_list:
                             for warn_msg in warnings_list:
                                 st.warning(warn_msg)
-                        
+
                         st.rerun()
                     except Exception as e:
                         st.error(f"Error técnico al guardar los datos: {e}")

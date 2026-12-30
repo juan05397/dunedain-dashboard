@@ -15,6 +15,7 @@ from modulos import (
     armador_salas,
     ciclo_inmortal,
     admin_clases,
+    admin_roles,
     admin_clanes
 )
 
@@ -320,6 +321,7 @@ else:
         opciones_menu.append("🔐 Gestión de Accesos")
         opciones_menu.append("⏳ Administrar Ciclo Inmortal")
         opciones_menu.append("⚙️ Administrar Clases")
+        opciones_menu.append("🎭 Administrar Roles")
 
     if es_superadmin:
         opciones_menu.append("🏰 Configuración de Clanes")
@@ -357,6 +359,9 @@ else:
     elif menu == "⚙️ Administrar Clases":
         importlib.reload(admin_clases)
         admin_clases.mostrar()
+    elif menu == "🎭 Administrar Roles":
+        importlib.reload(admin_roles)
+        admin_roles.mostrar()
     elif menu == "🏰 Configuración de Clanes":
         importlib.reload(admin_clanes)
         admin_clanes.mostrar()
