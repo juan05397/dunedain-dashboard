@@ -13,7 +13,7 @@ def obtener_resumen_activos(clan_id=None):
             clan_id = 1
     conexion = conectar_bd()
     df = pd.read_sql_query(
-        "SELECT nombre, clase, resonancia, ic, telefono, estado, alta_realizada_por, ex_clan FROM miembros WHERE estado='Activo' AND clan_id = ? ORDER BY nombre", conexion, params=(int(clan_id),))
+        "SELECT nombre, clase, resonancia, ic, armadura, penetracion_armadura, potencia, resistencia, telefono, estado, alta_realizada_por, ex_clan FROM miembros WHERE estado='Activo' AND clan_id = ? ORDER BY nombre", conexion, params=(int(clan_id),))
     conexion.close()
     return df
 
@@ -277,18 +277,30 @@ def mostrar():
 
         with tab_activos:
             st.markdown(f"**Lista oficial del clan**")
+            # Normalizar atributos secundarios numéricos nulos a 0 enteros
+            for col_num in ['armadura', 'penetracion_armadura', 'potencia', 'resistencia']:
+                if col_num in df_activos.columns:
+                    df_activos[col_num] = pd.to_numeric(df_activos[col_num], errors='coerce').fillna(0).astype(int)
             # Renombrar columnas para visualización amigable
             df_activos_visual = df_activos.rename(columns={
                 'nombre': 'Nombre',
                 'clase': 'Clase',
                 'resonancia': 'Resonancia',
                 'ic': 'IC',
+                'armadura': 'Armadura',
+                'penetracion_armadura': 'Penetración de Armadura',
+                'potencia': 'Potencia',
+                'resistencia': 'Resistencia',
                 'estado': 'Estado',
                 'alta_realizada_por': 'Alta realizada por',
                 'ex_clan': 'Ex Clan'
             })
             # Asegurar que solo se muestran las columnas deseadas
-            columnas_mostrar = ['#', 'Nombre', 'Clase', 'Resonancia', 'IC', 'Estado', 'Alta realizada por', 'Ex Clan']
+            columnas_mostrar = [
+                '#', 'Nombre', 'Clase', 'Resonancia', 'IC',
+                'Armadura', 'Penetración de Armadura', 'Potencia', 'Resistencia',
+                'Estado', 'Alta realizada por', 'Ex Clan'
+            ]
             columnas_existentes_visual = [c for c in columnas_mostrar if c in df_activos_visual.columns]
             st.dataframe(df_activos_visual[columnas_existentes_visual], use_container_width=True, hide_index=True)
 
@@ -449,16 +461,24 @@ def mostrar():
                         advertencias = len(df_sanciones_hist[df_sanciones_hist['tipo'] == 'Parcial']) if not df_sanciones_hist.empty else 0
                         veto = len(df_sanciones_hist[df_sanciones_hist['tipo'] == 'Definitiva']) if not df_sanciones_hist.empty else 0
 
-                        # Atributos Secundarios (Informativos, vacíos en esta versión)
+                        # Atributos Secundarios
                         def display_val(val):
                             if pd.isna(val) or val is None or str(val).strip() == "":
                                 return ""
                             return str(val)
 
-                        armadura = display_val(row.get('armadura'))
-                        pen_armadura = display_val(row.get('penetracion_armadura'))
-                        potencia = display_val(row.get('potencia'))
-                        resistencia = display_val(row.get('resistencia'))
+                        def display_int_val(val):
+                            if pd.isna(val) or val is None or str(val).strip() == "":
+                                return "0"
+                            try:
+                                return f"{int(round(float(val))):,}"
+                            except Exception:
+                                return str(val)
+
+                        armadura = display_int_val(row.get('armadura'))
+                        pen_armadura = display_int_val(row.get('penetracion_armadura'))
+                        potencia = display_int_val(row.get('potencia'))
+                        resistencia = display_int_val(row.get('resistencia'))
                         vel_ataque = display_val(row.get('velocidad_ataque'))
                         red_recup = display_val(row.get('reduccion_recuperacion'))
                         dur_benef = display_val(row.get('duracion_beneficiosos'))

@@ -73,7 +73,7 @@ def mostrar():
     # PESTAÑA 1: ALTA INDIVIDUAL
     # ==========================================
     with tab_alta:
-        st.subheader("Formulario de Registro Obligatorio")
+        st.subheader("Formulario de Registro de Miembro")
         nombre_nuevo = st.text_input("Nombre del Personaje (Nick):").strip()
 
         if nombre_nuevo:
@@ -189,35 +189,45 @@ def mostrar():
                         check_wa = st.checkbox("¿Está en WhatsApp?")
                         check_disc = st.checkbox("¿Está en Discord?")
                         ex_clan_nuevo = st.text_input("Ex Clan", value="").strip()
+
+                        st.markdown("##### Atributos Secundarios (Opcionales)")
+                        col_s1, col_s2 = st.columns(2)
+                        with col_s1:
+                            armadura_nueva = st.number_input("Armadura:", min_value=0, step=10, value=0)
+                            potencia_nueva = st.number_input("Potencia:", min_value=0, step=10, value=0)
+                        with col_s2:
+                            pen_armadura_nueva = st.number_input("Penetración de Armadura:", min_value=0, step=10, value=0)
+                            resistencia_nueva = st.number_input("Resistencia:", min_value=0, step=10, value=0)
+
                         btn_alta = st.form_submit_button("💾 Guardar Miembro")
 
                         if btn_alta:
-                            if not telefono_nuevo or reso_nueva <= 0 or ic_nuevo <= 0:
-                                st.error(
-                                    "⚠️ Teléfono, Resonancia e IC son campos obligatorios y mayores a cero.")
-                            else:
-                                try:
-                                    conexion_write = conectar_bd()
-                                    cursor_write = conexion_write.cursor()
-                                    usuario_actual = st.session_state.get(
-                                        'usuario', 'Desconocido')
-                                    clase_nueva_norm = normalizar_clase(
-                                        clase_nueva)
-                                    clan_actual_id = int(st.session_state.get('clan_id', 1))
-                                    if miembro_bd:
-                                        cursor_write.execute("UPDATE miembros SET clase=?, resonancia=?, ic=?, telefono=?, usa_discord=?, usa_whatsapp=?, fecha_ingreso=?, estado='Activo', fecha_baja=NULL, alta_realizada_por=?, ex_clan=?, clan_id=? WHERE id=?", (
-                                            clase_nueva_norm, reso_nueva, ic_nuevo, telefono_nuevo, check_disc, check_wa, str(fecha_ingreso), usuario_actual, ex_clan_nuevo, clan_actual_id, miembro_bd[0]))
-                                    else:
-                                        cursor_write.execute("INSERT INTO miembros (nombre, clase, resonancia, ic, telefono, usa_discord, usa_whatsapp, fecha_ingreso, estado, alta_realizada_por, ex_clan, clan_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Activo', ?, ?, ?)", (
-                                            nombre_nuevo, clase_nueva_norm, reso_nueva, ic_nuevo, telefono_nuevo, check_disc, check_wa, str(fecha_ingreso), usuario_actual, ex_clan_nuevo, clan_actual_id))
-                                    conexion_write.commit()
-                                    conexion_write.close()
-                                    st.cache_data.clear()
-                                    st.success(
-                                        f"✅ ¡{nombre_nuevo} dado de alta con éxito!")
-                                    st.rerun()
-                                except Exception as e:
-                                    st.error(f"Error al guardar: {e}")
+                            try:
+                                conexion_write = conectar_bd()
+                                cursor_write = conexion_write.cursor()
+                                usuario_actual = st.session_state.get(
+                                    'usuario', 'Desconocido')
+                                clase_nueva_norm = normalizar_clase(
+                                    clase_nueva)
+                                clan_actual_id = int(st.session_state.get('clan_id', 1))
+                                if miembro_bd:
+                                    cursor_write.execute(
+                                        "UPDATE miembros SET clase=?, resonancia=?, ic=?, armadura=?, penetracion_armadura=?, potencia=?, resistencia=?, telefono=?, usa_discord=?, usa_whatsapp=?, fecha_ingreso=?, estado='Activo', fecha_baja=NULL, alta_realizada_por=?, ex_clan=?, clan_id=? WHERE id=?",
+                                        (clase_nueva_norm, reso_nueva, ic_nuevo, armadura_nueva, pen_armadura_nueva, potencia_nueva, resistencia_nueva, telefono_nuevo, check_disc, check_wa, str(fecha_ingreso), usuario_actual, ex_clan_nuevo, clan_actual_id, miembro_bd[0])
+                                    )
+                                else:
+                                    cursor_write.execute(
+                                        "INSERT INTO miembros (nombre, clase, resonancia, ic, armadura, penetracion_armadura, potencia, resistencia, telefono, usa_discord, usa_whatsapp, fecha_ingreso, estado, alta_realizada_por, ex_clan, clan_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Activo', ?, ?, ?)",
+                                        (nombre_nuevo, clase_nueva_norm, reso_nueva, ic_nuevo, armadura_nueva, pen_armadura_nueva, potencia_nueva, resistencia_nueva, telefono_nuevo, check_disc, check_wa, str(fecha_ingreso), usuario_actual, ex_clan_nuevo, clan_actual_id)
+                                    )
+                                conexion_write.commit()
+                                conexion_write.close()
+                                st.cache_data.clear()
+                                st.success(
+                                    f"✅ ¡{nombre_nuevo} dado de alta con éxito!")
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Error al guardar: {e}")
 
     # ==========================================
     # PESTAÑA 2: BAJA INDIVIDUAL
@@ -314,6 +324,7 @@ def mostrar():
             # Parsear teléfono para preselección
             tel_db = jugador_data['telefono'] if pd.notna(jugador_data['telefono']) else ""
             idx_prefijo, num_local = parsear_telefono(tel_db)
+            val_int = lambda col: int(round(float(jugador_data[col]))) if (col in jugador_data and pd.notna(jugador_data[col])) else 0
 
             with st.form("form_modificar"):
                 nombre_mod = st.text_input(
@@ -328,7 +339,7 @@ def mostrar():
                 col_a, col_b = st.columns(2)
                 with col_a:
                     reso_mod = st.number_input(
-                        "Resonancia:", min_value=0, step=50, value=int(jugador_data['resonancia']))
+                        "Resonancia:", min_value=0, step=50, value=val_int('resonancia'))
                     st.write("Teléfono de Contacto:")
                     col_prefijo, col_numero = st.columns([1.2, 3])
                     with col_prefijo:
@@ -349,7 +360,20 @@ def mostrar():
                     telefono_mod = f"{prefijo_mod} {numero_mod}".strip() if numero_mod else ""
                 with col_b:
                     ic_mod = st.number_input(
-                        "Índice de Combate (IC):", min_value=0, step=10, value=int(jugador_data['ic']))
+                        "Índice de Combate (IC):", min_value=0, step=10, value=val_int('ic'))
+
+                st.markdown("##### Atributos Secundarios (Opcionales)")
+                col_ms1, col_ms2 = st.columns(2)
+                with col_ms1:
+                    armadura_mod = st.number_input(
+                        "Armadura:", min_value=0, step=10, value=val_int('armadura'))
+                    potencia_mod = st.number_input(
+                        "Potencia:", min_value=0, step=10, value=val_int('potencia'))
+                with col_ms2:
+                    pen_armadura_mod = st.number_input(
+                        "Penetración de Armadura:", min_value=0, step=10, value=val_int('penetracion_armadura'))
+                    resistencia_mod = st.number_input(
+                        "Resistencia:", min_value=0, step=10, value=val_int('resistencia'))
 
                 check_wa_mod = st.checkbox(
                     "¿Está en WhatsApp?", value=bool(jugador_data['usa_whatsapp']))
@@ -359,9 +383,6 @@ def mostrar():
                 if st.form_submit_button("💾 Guardar Cambios"):
                     if not nombre_mod:
                         st.error("⚠️ El Nombre del Personaje es obligatorio.")
-                    elif not telefono_mod or reso_mod <= 0 or ic_mod <= 0:
-                        st.error(
-                            "⚠️ Teléfono, Resonancia e IC son campos obligatorios y mayores a cero.")
                     else:
                         try:
                             conexion_write = conectar_bd()
@@ -383,9 +404,9 @@ def mostrar():
                                 clase_mod_norm = normalizar_clase(clase_mod)
                                 cursor_write.execute('''
                                     UPDATE miembros 
-                                    SET nombre=?, clase=?, resonancia=?, ic=?, telefono=?, usa_discord=?, usa_whatsapp=? 
+                                    SET nombre=?, clase=?, resonancia=?, ic=?, armadura=?, penetracion_armadura=?, potencia=?, resistencia=?, telefono=?, usa_discord=?, usa_whatsapp=? 
                                     WHERE id=?
-                                ''', (nombre_mod, clase_mod_norm, reso_mod, ic_mod, telefono_mod, check_disc_mod, check_wa_mod, int(jugador_data['id'])))
+                                ''', (nombre_mod, clase_mod_norm, reso_mod, ic_mod, armadura_mod, pen_armadura_mod, potencia_mod, resistencia_mod, telefono_mod, check_disc_mod, check_wa_mod, int(jugador_data['id'])))
                                 conexion_write.commit()
                                 conexion_write.close()
                                 st.cache_data.clear()
@@ -503,11 +524,12 @@ def mostrar():
 
             # --- Generador Dinámico de Plantilla Excel ---
             import io
+            import unicodedata
             df_plantilla = pd.DataFrame(
-                columns=['Nombre', 'Clase', 'Resonancia', 'IC', 'Telefono', 'WhatsApp', 'Discord'])
+                columns=['Nombre', 'Clase', 'Resonancia', 'IC', 'Armadura', 'Penetración de Armadura', 'Potencia', 'Resistencia', 'Telefono', 'WhatsApp', 'Discord'])
             # Fila de ejemplo
             df_plantilla.loc[0] = ['EjemploNombre', 'Nigromante',
-                                   1000, 15000, '+123456789', 'Si', 'Si']
+                                   1000, 15000, 2500, 2800, 2100, 2200, '+123456789', 'Si', 'Si']
 
             buffer = io.BytesIO()
             with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
@@ -524,7 +546,7 @@ def mostrar():
             )
 
             st.info("💡 **Regla de actualización masiva:**\n"
-                    "- Si el jugador **ya existe y está activo**, se actualizarán su Clase, Resonancia, IC, Teléfono, WhatsApp y Discord con los nuevos datos.\n"
+                    "- Si el jugador **ya existe y está activo**, se actualizarán su Clase, Resonancia, IC, Armadura, Penetración de Armadura, Potencia, Resistencia, Teléfono, WhatsApp y Discord con los nuevos datos.\n"
                     "- Si el jugador **ya existía pero estaba inactivo/expulsado**, se reactivará (estado 'Activo') y se actualizarán sus estadísticas (excepto si tiene veto definitivo).\n"
                     "- Si el jugador es **nuevo**, se creará desde cero en estado 'Activo' con toda su información provista.")
 
@@ -539,10 +561,24 @@ def mostrar():
                         df_masivo.columns = [str(c).strip()
                                              for c in df_masivo.columns]
 
-                        if 'Nombre' not in df_masivo.columns:
+                        def normalizar_col_key(texto):
+                            s = unicodedata.normalize('NFKD', str(texto).strip().lower())
+                            return "".join(ch for ch in s if not unicodedata.combining(ch))
+
+                        mapa_cols = {normalizar_col_key(c): c for c in df_masivo.columns}
+
+                        def obtener_valor_col(fila_obj, *aliases):
+                            for alias in aliases:
+                                key = normalizar_col_key(alias)
+                                if key in mapa_cols:
+                                    return fila_obj.get(mapa_cols[key])
+                            return None
+
+                        if normalizar_col_key('Nombre') not in mapa_cols:
                             st.error(
                                 "❌ El archivo debe contener obligatoriamente una columna llamada 'Nombre'.")
                         else:
+                            col_nombre_masivo = mapa_cols[normalizar_col_key('Nombre')]
                             conexion = conectar_bd()
                             cursor = conexion.cursor()
                             hoy = str(date.today())
@@ -558,7 +594,9 @@ def mostrar():
                             clan_actual_id = int(st.session_state.get('clan_id', 1))
 
                             # Precargar todos los miembros existentes (matching Unicode case-insensitive en Python)
-                            cursor.execute("SELECT id, nombre, estado, resonancia, ic, telefono, clan_id FROM miembros")
+                            cursor.execute(
+                                "SELECT id, nombre, estado, resonancia, ic, telefono, clan_id, armadura, penetracion_armadura, potencia, resistencia FROM miembros"
+                            )
                             mapa_miembros_bd = {}
                             for row_m in cursor.fetchall():
                                 if row_m[1]:
@@ -578,36 +616,40 @@ def mostrar():
                             lista_bloqueados = []
 
                             for _, fila in df_masivo.iterrows():
-                                nom = str(fila['Nombre']).strip()
+                                nom = str(fila[col_nombre_masivo]).strip()
                                 if not nom or nom.lower() == 'nan':
                                     continue
 
                                 # Funciones auxiliares robustas de parseo
                                 def limpiar_string(val, default=""):
-                                    if pd.isna(val) or str(val).strip().lower() == 'nan':
+                                    if val is None or pd.isna(val) or str(val).strip().lower() == 'nan':
                                         return default
                                     return str(val).strip()
 
                                 def limpiar_int(val, default=0):
                                     try:
-                                        if pd.isna(val):
+                                        if val is None or pd.isna(val):
                                             return default
                                         return int(float(val))
                                     except:
                                         return default
 
                                 cla = normalizar_clase(limpiar_string(
-                                    fila.get('Clase'), 'Desconocida'), clases_db=lista_clases_masiva)
-                                res = limpiar_int(fila.get('Resonancia'), 0)
-                                ic = limpiar_int(fila.get('IC'), 0)
-                                tel = limpiar_string(fila.get('Telefono'), '')
+                                    obtener_valor_col(fila, 'Clase'), 'Desconocida'), clases_db=lista_clases_masiva)
+                                res = limpiar_int(obtener_valor_col(fila, 'Resonancia'), 0)
+                                ic = limpiar_int(obtener_valor_col(fila, 'IC'), 0)
+                                arm = limpiar_int(obtener_valor_col(fila, 'Armadura'), 0)
+                                pen_arm = limpiar_int(obtener_valor_col(fila, 'Penetración de Armadura', 'Penetracion de Armadura'), 0)
+                                pot = limpiar_int(obtener_valor_col(fila, 'Potencia'), 0)
+                                resis = limpiar_int(obtener_valor_col(fila, 'Resistencia'), 0)
+                                tel = limpiar_string(obtener_valor_col(fila, 'Telefono', 'Teléfono'), '')
                                 if tel.endswith('.0'):
                                     tel = tel[:-2]
 
                                 wa_str = limpiar_string(
-                                    fila.get('WhatsApp'), 'No').lower()
+                                    obtener_valor_col(fila, 'WhatsApp'), 'No').lower()
                                 disc_str = limpiar_string(
-                                    fila.get('Discord'), 'No').lower()
+                                    obtener_valor_col(fila, 'Discord'), 'No').lower()
 
                                 wa = 1 if wa_str in [
                                     'si', 'sí', 'yes', 'true', '1'] else 0
@@ -623,6 +665,10 @@ def mostrar():
                                     ic_bd = bd_data[4]
                                     tel_bd = bd_data[5]
                                     clan_anterior = int(bd_data[6]) if (len(bd_data) > 6 and bd_data[6] is not None) else 1
+                                    arm_bd = bd_data[7] if len(bd_data) > 7 and bd_data[7] is not None else 0
+                                    pen_arm_bd = bd_data[8] if len(bd_data) > 8 and bd_data[8] is not None else 0
+                                    pot_bd = bd_data[9] if len(bd_data) > 9 and bd_data[9] is not None else 0
+                                    resis_bd = bd_data[10] if len(bd_data) > 10 and bd_data[10] is not None else 0
 
                                     if id_jugador in ids_vetados:
                                         lista_bloqueados.append(nom)
@@ -633,6 +679,10 @@ def mostrar():
 
                                         reso_final = res if res > 0 else reso_bd_val
                                         ic_final = ic if ic > 0 else ic_bd_val
+                                        arm_final = arm if arm > 0 else int(arm_bd)
+                                        pen_arm_final = pen_arm if pen_arm > 0 else int(pen_arm_bd)
+                                        pot_final = pot if pot > 0 else int(pot_bd)
+                                        resis_final = resis if resis > 0 else int(resis_bd)
                                         tel_final = tel if tel != "" else tel_bd_val
 
                                         if clan_anterior != clan_actual_id:
@@ -640,34 +690,34 @@ def mostrar():
                                             cursor.execute('''
                                                 UPDATE miembros 
                                                 SET estado='Activo', fecha_ingreso=?, fecha_baja=NULL, motivo_baja=NULL, baja_realizada_por=NULL,
-                                                    clase=?, resonancia=?, ic=?, telefono=?, usa_discord=?, usa_whatsapp=?, alta_realizada_por=?, clan_id=? 
+                                                    clase=?, resonancia=?, ic=?, armadura=?, penetracion_armadura=?, potencia=?, resistencia=?, telefono=?, usa_discord=?, usa_whatsapp=?, alta_realizada_por=?, clan_id=? 
                                                 WHERE id=?
-                                            ''', (hoy, cla, reso_final, ic_final, tel_final, disc, wa, usuario_actual, clan_actual_id, id_jugador))
+                                            ''', (hoy, cla, reso_final, ic_final, arm_final, pen_arm_final, pot_final, resis_final, tel_final, disc, wa, usuario_actual, clan_actual_id, id_jugador))
                                             lista_transferidos.append(nom)
                                         elif estado_actual != 'Activo':
                                             # Estaba inactivo en este mismo clan: reactivar
                                             cursor.execute('''
                                                 UPDATE miembros 
                                                 SET estado='Activo', fecha_ingreso=?, fecha_baja=NULL, motivo_baja=NULL, baja_realizada_por=NULL,
-                                                    clase=?, resonancia=?, ic=?, telefono=?, usa_discord=?, usa_whatsapp=?, alta_realizada_por=?, clan_id=? 
+                                                    clase=?, resonancia=?, ic=?, armadura=?, penetracion_armadura=?, potencia=?, resistencia=?, telefono=?, usa_discord=?, usa_whatsapp=?, alta_realizada_por=?, clan_id=? 
                                                 WHERE id=?
-                                            ''', (hoy, cla, reso_final, ic_final, tel_final, disc, wa, usuario_actual, clan_actual_id, id_jugador))
+                                            ''', (hoy, cla, reso_final, ic_final, arm_final, pen_arm_final, pot_final, resis_final, tel_final, disc, wa, usuario_actual, clan_actual_id, id_jugador))
                                             lista_reingresos.append(nom)
                                         else:
                                             # Ya estaba activo en este clan: actualizar estadísticas
                                             cursor.execute('''
                                                 UPDATE miembros 
-                                                SET clase=?, resonancia=?, ic=?, telefono=?, usa_discord=?, usa_whatsapp=?, clan_id=? 
+                                                SET clase=?, resonancia=?, ic=?, armadura=?, penetracion_armadura=?, potencia=?, resistencia=?, telefono=?, usa_discord=?, usa_whatsapp=?, clan_id=? 
                                                 WHERE id=?
-                                            ''', (cla, reso_final, ic_final, tel_final, disc, wa, clan_actual_id, id_jugador))
+                                            ''', (cla, reso_final, ic_final, arm_final, pen_arm_final, pot_final, resis_final, tel_final, disc, wa, clan_actual_id, id_jugador))
                                             lista_actualizados.append(nom)
                                 else:
                                     # Insertar miembro completamente nuevo en este clan
                                     cursor.execute('''
                                         INSERT INTO miembros 
-                                        (nombre, clase, resonancia, ic, telefono, usa_discord, usa_whatsapp, fecha_ingreso, estado, alta_realizada_por, clan_id) 
-                                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Activo', ?, ?)
-                                    ''', (nom, cla, res, ic, tel, disc, wa, hoy, usuario_actual, clan_actual_id))
+                                        (nombre, clase, resonancia, ic, armadura, penetracion_armadura, potencia, resistencia, telefono, usa_discord, usa_whatsapp, fecha_ingreso, estado, alta_realizada_por, clan_id) 
+                                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Activo', ?, ?)
+                                    ''', (nom, cla, res, ic, arm, pen_arm, pot, resis, tel, disc, wa, hoy, usuario_actual, clan_actual_id))
                                     lista_nuevos.append(nom)
 
                             conexion.commit()
