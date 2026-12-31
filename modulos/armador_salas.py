@@ -13,7 +13,7 @@ SALAS_OFICIALES = [
     "Célebre 1",
     "Célebre 2"
 ]
-MAX_JUGADORES_SALA = 16
+MAX_JUGADORES_SALA = 25
 JUGADORES_POR_GRUPO = 4
 
 
@@ -243,7 +243,7 @@ def _limpiar_estado_salas():
 def mostrar():
     st.title("🗺️ Armador de Salas - Guerra Sombría")
     st.markdown(
-        "Distribuye jugadores en las 4 salas oficiales (**Sublime**, **Eminente**, **Célebre 1** y **Célebre 2**), hasta **16 jugadores por sala** sin repeticiones."
+        f"Distribuye jugadores en las 4 salas oficiales (**Sublime**, **Eminente**, **Célebre 1** y **Célebre 2**), hasta **{MAX_JUGADORES_SALA} jugadores por sala** sin repeticiones."
     )
 
     # 1. Control de estado y limpieza al cambiar de clan o de evento
@@ -448,7 +448,7 @@ def mostrar():
             max_selections=MAX_JUGADORES_SALA,
             key=nombre_sala,
             label_visibility="collapsed",
-            placeholder="🔍 Buscar jugador (máx. 16)..."
+            placeholder=f"🔍 Buscar jugador (máx. {MAX_JUGADORES_SALA})..."
         )
 
         selecciones_actuales[nombre_sala] = list(seleccion)

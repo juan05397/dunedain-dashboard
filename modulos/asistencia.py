@@ -465,7 +465,7 @@ def mostrar():
 
             # Botón de guardar (oculto en modo solo consulta)
             if not es_solo_consulta and st.button("💾 Actualizar y Guardar Asistencia y Salas", type="primary", use_container_width=True):
-                # 1. Validación de Salas: máximo 16 jugadores por sala (excluyendo "No asignado")
+                # 1. Validación de Salas: máximo 25 jugadores por sala (excluyendo "No asignado")
                 room_counts = df_editado[df_editado["Sala de Guerra"] != "No asignado"]["Sala de Guerra"].value_counts()
                 exceeded_rooms = []
                 for room, count in room_counts.items():
