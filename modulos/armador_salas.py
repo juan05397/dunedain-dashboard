@@ -164,6 +164,33 @@ def generar_resumen_salas(selecciones_ordenadas, datos_jugadores, roles_tabla):
     return resumen_texto.strip()
 
 
+def formatear_fecha_mensaje(fecha_val):
+    if not fecha_val:
+        return datetime.date.today().strftime("%d/%m/%Y")
+    if isinstance(fecha_val, datetime.datetime):
+        return fecha_val.strftime("%d/%m/%Y")
+    if isinstance(fecha_val, datetime.date):
+        return fecha_val.strftime("%d/%m/%Y")
+    texto = str(fecha_val).strip()[:10]
+    try:
+        return datetime.datetime.strptime(texto, "%Y-%m-%d").strftime("%d/%m/%Y")
+    except Exception:
+        return texto
+
+
+def construir_mensaje_guerra(jugador, fecha_fmt, nombre_sala, num_grupo, rol_asignado, clase_asignada, clan_nombre):
+    return (
+        f"Hola *{jugador}* 👋\n\n"
+        f"Te recuerdo que *hoy tenemos Guerra Sombría {fecha_fmt} a las 19:30 HS.* ⚔️🔥\n\n"
+        f"Contamos especialmente con tu apoyo en:\n\n"
+        f"🏛️ *SALA {nombre_sala.upper()}*\n"
+        f"👥 *GRUPO {num_grupo} - {rol_asignado}*\n"
+        f"🛡️ *CLASE {clase_asignada}*\n\n"
+        f"Atte.\n"
+        f"*Admin. {clan_nombre}*"
+    )
+
+
 @st.cache_data(ttl=60)
 def obtener_fechas_asistencia_evento(evento_id, clan_id=None):
     if clan_id is None:
@@ -501,6 +528,8 @@ def mostrar():
             contenido_descarga = "⚔️ MENSAJES DE GUERRA SOMBRÍA ⚔️\n" + "=" * 50 + "\n\n"
             nombre_archivo_descarga = f"Mensajes_Guerra_{datetime.date.today()}.txt"
 
+        fecha_evento_fmt = formatear_fecha_mensaje(fecha_seleccionada)
+
         for nombre_sala in SALAS_OFICIALES:
             jugadores_sala = selecciones_ordenadas.get(nombre_sala, [])
 
@@ -508,9 +537,10 @@ def mostrar():
                 with st.expander(f"Mensajes para SALA {nombre_sala.upper()} ({len(jugadores_sala)} jugadores)"):
                     clan_nombre_actual = st.session_state.get('clan_nombre', 'Clan')
 
-                    for jugador in jugadores_sala:
+                    for idx_jug, jugador in enumerate(jugadores_sala):
                         st.markdown(f"**Para el jugador: {jugador}**")
 
+                        num_grupo = (idx_jug // JUGADORES_POR_GRUPO) + 1
                         clase_asignada = datos_jugadores.get(jugador, {}).get('clase', 'Desconocida')
                         rol_asignado = roles_mensaje_jugadores.get(jugador, "SIN ASIGNAR")
 
@@ -529,19 +559,14 @@ def mostrar():
                                 f"*Admin. {clan_nombre_actual}*"
                             )
                         else:
-                            mensaje = (
-                                f"Hola *{jugador}* 👋\n\n"
-                                f"Te recuerdo que *hoy tenemos Guerra a las 19:30 hs. server* ⚔️🔥\n\n"
-                                f"Contamos especialmente con tu apoyo en:\n\n"
-                                f"🏛️ *SALA {nombre_sala.upper()}*\n"
-                                f"🛡️ *CLASE {clase_asignada}*\n"
-                                f"*ROL {rol_asignado}*\n\n"
-                                f"No olvides tomar tus *bendiciones unos minutos antes de que comience la guerra*. 🙏\n\n"
-                                f"Tu participación es muy importante para el equipo y necesitamos que estés preparado para cumplir con esta función. 💪\n\n"
-                                f"¡Muchas gracias por tu compromiso y por darlo todo por el clan! ❤️🔥\n\n"
-                                f"*¡Vamos con toda por la victoria! 🏆🔥*\n\n"
-                                f"Atte.\n"
-                                f"*Admin. {clan_nombre_actual}*"
+                            mensaje = construir_mensaje_guerra(
+                                jugador,
+                                fecha_evento_fmt,
+                                nombre_sala,
+                                num_grupo,
+                                rol_asignado,
+                                clase_asignada,
+                                clan_nombre_actual
                             )
 
                         st.code(mensaje, language="text")
