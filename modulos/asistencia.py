@@ -16,7 +16,13 @@ from database import (
     formatear_fecha_jsd,
     obtener_opciones_fechas_jsd
 )
-from modulos.armador_salas import SALAS_OFICIALES, MAX_JUGADORES_SALA, normalizar_sala_db
+from modulos.armador_salas import (
+    SALAS_OFICIALES,
+    MAX_JUGADORES_SALA,
+    MAX_GRUPOS_SALA,
+    normalizar_sala_db,
+    validar_grupos_por_sala
+)
 
 
 def construir_resumen_salas_clases(df_resumen, clases_catalogo=None):
@@ -461,6 +467,26 @@ def mostrar():
                     hide_index=True
                 )
 
+                grupos_excedidos_rt, grupos_fuera_rango_rt, roles_sin_numero_rt = validar_grupos_por_sala(df_resumen)
+                if grupos_excedidos_rt:
+                    st.error(
+                        "🚫 **Cupo de grupo excedido:**\n\n"
+                        + "\n".join([
+                            f"- **{sala} — Grupo {g}**: tiene {cant} jugadores asignados (máximo {cap})"
+                            for sala, g, cant, cap in grupos_excedidos_rt
+                        ])
+                    )
+                if grupos_fuera_rango_rt:
+                    st.error(
+                        f"🚫 **Roles con grupo fuera de rango** (máximo Grupo {MAX_GRUPOS_SALA}): "
+                        + ", ".join([f"{nom} ({sala}: {rol})" for sala, nom, rol, _ in grupos_fuera_rango_rt])
+                    )
+                if roles_sin_numero_rt:
+                    st.warning(
+                        "⚠️ **Roles sin número de grupo al final:** "
+                        + ", ".join([f"{nom} ({sala}: {rol})" for sala, nom, rol in roles_sin_numero_rt])
+                    )
+
                 st.write("")
 
             # Botón de guardar (oculto en modo solo consulta)
@@ -475,10 +501,26 @@ def mostrar():
                 # 2. Validación de Rol: obligatorio si tiene Sala asignada
                 missing_roles = df_editado[(df_editado["Sala de Guerra"] != "No asignado") & (df_editado["Rol"] == "Seleccione")]["Nombre"].tolist()
 
+                # 3. Validación de grupos según el número final del Rol
+                grupos_excedidos, grupos_fuera_rango, roles_sin_numero = validar_grupos_por_sala(df_editado)
+
                 if exceeded_rooms:
                     st.error(f"🚫 **El guardado se ha bloqueado porque las siguientes salas superan el límite de {MAX_JUGADORES_SALA} jugadores:**\n\n" + "\n".join([f"- {r}" for r in exceeded_rooms]))
                 elif missing_roles:
                     st.error("🚫 Guardado bloqueado: Los siguientes jugadores tienen Sala asignada pero falta su Rol:\n" + ", ".join(missing_roles))
+                elif grupos_fuera_rango:
+                    st.error(
+                        f"🚫 **Guardado bloqueado: los siguientes jugadores tienen un rol con grupo mayor a Grupo {MAX_GRUPOS_SALA}:**\n"
+                        + ", ".join([f"{nom} ({sala}: {rol})" for sala, nom, rol, _ in grupos_fuera_rango])
+                    )
+                elif grupos_excedidos:
+                    st.error(
+                        "🚫 **El guardado se ha bloqueado porque los siguientes grupos superan el cupo máximo:**\n\n"
+                        + "\n".join([
+                            f"- **{sala} — Grupo {g}**: tiene {cant} jugadores asignados (máximo {cap})"
+                            for sala, g, cant, cap in grupos_excedidos
+                        ])
+                    )
                 else:
                     try:
                         conexion_save = conectar_bd()
@@ -499,6 +541,11 @@ def mostrar():
                         dict_existentes = {row[0]: row[1] for row in cursor_save.fetchall()}
 
                         warnings_list = []
+                        if roles_sin_numero:
+                            warnings_list.append(
+                                "⚠️ **Roles sin número de grupo al final:** "
+                                + ", ".join([f"{nom} ({sala}: {rol})" for sala, nom, rol in roles_sin_numero])
+                            )
                         datos_insert = []
                         datos_update = []
 

@@ -31,6 +31,7 @@ if (
     getattr(armador_salas, "_loaded_mtime", None) != _armador_mtime
     or not hasattr(armador_salas, "SALAS_OFICIALES")
     or not hasattr(armador_salas, "MAX_JUGADORES_SALA")
+    or not hasattr(armador_salas, "validar_grupos_por_sala")
 ):
     armador_salas = importlib.reload(armador_salas)
 

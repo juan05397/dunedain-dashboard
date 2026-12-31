@@ -15,6 +15,29 @@ SALAS_OFICIALES = [
 ]
 MAX_JUGADORES_SALA = 25
 JUGADORES_POR_GRUPO = 4
+MAX_GRUPOS_SALA = (MAX_JUGADORES_SALA + JUGADORES_POR_GRUPO - 1) // JUGADORES_POR_GRUPO
+
+
+def capacidad_grupo(num_grupo, max_jugadores=MAX_JUGADORES_SALA, por_grupo=JUGADORES_POR_GRUPO):
+    if num_grupo < 1:
+        return 0
+    inicio = (num_grupo - 1) * por_grupo
+    if inicio >= max_jugadores:
+        return 0
+    return min(por_grupo, max_jugadores - inicio)
+
+
+def extraer_numero_grupo_rol(rol_valor):
+    if rol_valor is None or pd.isna(rol_valor):
+        return None
+    texto = str(rol_valor).strip()
+    if not texto or texto.lower() in ("seleccione", "sin asignar"):
+        return None
+    match = re.search(r'(\d+)\s*$', texto)
+    if not match:
+        return None
+    num = int(match.group(1))
+    return num if num >= 1 else None
 
 
 def pad_visual(texto, ancho_total):
@@ -90,69 +113,164 @@ def ordenar_jugadores_por_rol(jugadores, roles_tabla):
     return sorted(jugadores, key=clave)
 
 
+def distribuir_jugadores_en_grupos(
+    jugadores,
+    roles_tabla,
+    max_jugadores=MAX_JUGADORES_SALA,
+    por_grupo=JUGADORES_POR_GRUPO
+):
+    num_grupos = (max_jugadores + por_grupo - 1) // por_grupo
+    jugadores_ordenados = ordenar_jugadores_por_rol(jugadores, roles_tabla)
+    grupos = {g: [] for g in range(1, num_grupos + 1)}
+    sin_numero = []
+    fuera_de_rango = []
+
+    for jugador in jugadores_ordenados:
+        rol_val = roles_tabla.get(jugador)
+        g_num = extraer_numero_grupo_rol(rol_val)
+        if g_num is None:
+            sin_numero.append(jugador)
+        elif g_num > num_grupos:
+            fuera_de_rango.append((jugador, g_num))
+        else:
+            grupos[g_num].append(jugador)
+
+    grupos_excedidos = []
+    for g in range(1, num_grupos + 1):
+        cap = capacidad_grupo(g, max_jugadores, por_grupo)
+        if len(grupos[g]) > cap:
+            grupos_excedidos.append((g, len(grupos[g]), cap))
+
+    # Ubicar roles sin número o fuera de rango en el primer hueco libre para que no desaparezcan de la vista
+    pendientes = list(sin_numero) + [jug for jug, _ in fuera_de_rango]
+    for jugador in pendientes:
+        colocado = False
+        for g in range(1, num_grupos + 1):
+            cap = capacidad_grupo(g, max_jugadores, por_grupo)
+            if len(grupos[g]) < cap:
+                grupos[g].append(jugador)
+                colocado = True
+                break
+        if not colocado and num_grupos >= 1:
+            grupos[num_grupos].append(jugador)
+
+    return grupos, grupos_excedidos, fuera_de_rango, sin_numero
+
+
+def validar_grupos_por_sala(
+    df_planilla,
+    max_jugadores=MAX_JUGADORES_SALA,
+    por_grupo=JUGADORES_POR_GRUPO
+):
+    if df_planilla is None or df_planilla.empty:
+        return [], [], []
+
+    conteo = {}
+    grupos_fuera_rango = []
+    roles_sin_numero = []
+
+    for _, row in df_planilla.iterrows():
+        sala = str(row.get("Sala de Guerra", "")).strip()
+        if not sala or sala == "No asignado":
+            continue
+        rol = row.get("Rol")
+        rol_txt = "" if (rol is None or pd.isna(rol)) else str(rol).strip()
+        if not rol_txt or rol_txt.lower() in ("seleccione", "sin asignar"):
+            continue
+        nombre = str(row.get("Nombre", "")).strip()
+        g_num = extraer_numero_grupo_rol(rol_txt)
+        if g_num is None:
+            roles_sin_numero.append((sala, nombre, rol_txt))
+        elif capacidad_grupo(g_num, max_jugadores, por_grupo) == 0:
+            grupos_fuera_rango.append((sala, nombre, rol_txt, g_num))
+        else:
+            clave = (sala, g_num)
+            conteo[clave] = conteo.get(clave, 0) + 1
+
+    orden_salas = {s: idx for idx, s in enumerate(SALAS_OFICIALES)}
+    grupos_excedidos = []
+    for (sala, g_num), cant in sorted(
+        conteo.items(),
+        key=lambda item: (orden_salas.get(item[0][0], 999), item[0][0], item[0][1])
+    ):
+        cap = capacidad_grupo(g_num, max_jugadores, por_grupo)
+        if cant > cap:
+            grupos_excedidos.append((sala, g_num, cant, cap))
+
+    return grupos_excedidos, grupos_fuera_rango, roles_sin_numero
+
+
 def construir_filas_sala(
-    jugadores_ordenados,
+    grupos_dict,
     datos_jugadores,
     roles_tabla,
     max_jugadores=MAX_JUGADORES_SALA,
     por_grupo=JUGADORES_POR_GRUPO
 ):
+    num_grupos = (max_jugadores + por_grupo - 1) // por_grupo
     filas_tabla = []
     reso_total = 0
     ipvp_total = 0.0
     ic_total = 0
 
-    for j in range(max_jugadores):
-        grupo = f"Grupo {(j // por_grupo) + 1}"
-        if j < len(jugadores_ordenados):
-            jugador = jugadores_ordenados[j]
-            info = datos_jugadores.get(jugador, {})
-            rol = limpiar_rol_tabla(roles_tabla.get(jugador))
-            clase = info.get('clase', '---')
-            reso = int(info.get('resonancia') or 0)
-            ipvp_raw = info.get('ipvp')
-            ipvp = round(float(ipvp_raw), 3) if ipvp_raw is not None and not pd.isna(ipvp_raw) else 0.0
-            ic = int(info.get('ic') or 0)
+    for g in range(1, num_grupos + 1):
+        grupo_label = f"Grupo {g}"
+        cap = capacidad_grupo(g, max_jugadores, por_grupo)
+        lista_g = grupos_dict.get(g, []) if isinstance(grupos_dict, dict) else []
+        n_filas = max(cap, len(lista_g))
 
-            reso_total += reso
-            ipvp_total += ipvp
-            ic_total += ic
+        for pos in range(n_filas):
+            if pos < len(lista_g):
+                jugador = lista_g[pos]
+                info = datos_jugadores.get(jugador, {})
+                rol = limpiar_rol_tabla(roles_tabla.get(jugador))
+                clase = info.get('clase', '---')
+                reso = int(info.get('resonancia') or 0)
+                ipvp_raw = info.get('ipvp')
+                ipvp = round(float(ipvp_raw), 3) if ipvp_raw is not None and not pd.isna(ipvp_raw) else 0.0
+                ic = int(info.get('ic') or 0)
 
-            filas_tabla.append({
-                "Grupo": grupo,
-                "Rol": rol,
-                "Jugador": jugador,
-                "Clase": clase,
-                "Resonancia": reso,
-                "iPVP": ipvp,
-                "IC": ic
-            })
-        else:
-            filas_tabla.append({
-                "Grupo": grupo,
-                "Rol": "---",
-                "Jugador": "---",
-                "Clase": "---",
-                "Resonancia": None,
-                "iPVP": None,
-                "IC": None
-            })
+                reso_total += reso
+                ipvp_total += ipvp
+                ic_total += ic
+
+                filas_tabla.append({
+                    "Grupo": grupo_label,
+                    "Rol": rol,
+                    "Jugador": jugador,
+                    "Clase": clase,
+                    "Resonancia": reso,
+                    "iPVP": ipvp,
+                    "IC": ic
+                })
+            else:
+                filas_tabla.append({
+                    "Grupo": grupo_label,
+                    "Rol": "---",
+                    "Jugador": "---",
+                    "Clase": "---",
+                    "Resonancia": None,
+                    "iPVP": None,
+                    "IC": None
+                })
 
     return filas_tabla, reso_total, round(ipvp_total, 3), ic_total
 
 
-def generar_resumen_salas(selecciones_ordenadas, datos_jugadores, roles_tabla):
+def generar_resumen_salas(grupos_por_sala, datos_jugadores, roles_tabla):
     resumen_texto = "⚔️ DISTRIBUCIÓN DE SALAS ⚔️\n\n"
     for sala in SALAS_OFICIALES:
-        jugadores = selecciones_ordenadas.get(sala, [])
-        if not jugadores:
+        grupos = grupos_por_sala.get(sala, {})
+        total_sala = sum(len(lista) for lista in grupos.values())
+        if total_sala == 0:
             continue
 
-        resumen_texto += f"🏛️ SALA {sala.upper()} ({len(jugadores)}/{MAX_JUGADORES_SALA})\n"
+        resumen_texto += f"🏛️ SALA {sala.upper()} ({total_sala}/{MAX_JUGADORES_SALA})\n"
         num_jugador = 1
-        for g_inicio in range(0, len(jugadores), JUGADORES_POR_GRUPO):
-            g_idx = (g_inicio // JUGADORES_POR_GRUPO) + 1
-            bloque = jugadores[g_inicio:g_inicio + JUGADORES_POR_GRUPO]
+        for g_idx in sorted(grupos.keys()):
+            bloque = grupos[g_idx]
+            if not bloque:
+                continue
             resumen_texto += f"▸ Grupo {g_idx}\n"
             for jugador in bloque:
                 clase_jug = datos_jugadores.get(jugador, {}).get('clase', '---')
@@ -425,7 +543,7 @@ def mostrar():
         st.session_state[nombre_sala] = limpia
 
     selecciones_actuales = {s: list(st.session_state.get(s, [])) for s in SALAS_OFICIALES}
-    selecciones_ordenadas = {}
+    grupos_por_sala = {}
     todos_seleccionados = []
 
     # ==========================================
@@ -452,12 +570,36 @@ def mostrar():
         )
 
         selecciones_actuales[nombre_sala] = list(seleccion)
-        jugadores_ordenados = ordenar_jugadores_por_rol(seleccion, roles_tabla_jugadores)
-        selecciones_ordenadas[nombre_sala] = jugadores_ordenados
-        todos_seleccionados.extend(jugadores_ordenados)
+        grupos_sala, grupos_excedidos, fuera_de_rango, sin_numero = distribuir_jugadores_en_grupos(
+            seleccion,
+            roles_tabla_jugadores,
+            max_jugadores=MAX_JUGADORES_SALA,
+            por_grupo=JUGADORES_POR_GRUPO
+        )
+        grupos_por_sala[nombre_sala] = grupos_sala
+        jugadores_en_sala = [p for g in sorted(grupos_sala.keys()) for p in grupos_sala[g]]
+        todos_seleccionados.extend(jugadores_en_sala)
+
+        if grupos_excedidos:
+            detalles_exc = "\n".join(
+                [f"- **Grupo {g}**: tiene {cant} jugadores asignados (máximo {cap})" for g, cant, cap in grupos_excedidos]
+            )
+            st.error(f"🚫 **Cupo excedido en {nombre_sala}:**\n\n{detalles_exc}")
+
+        if fuera_de_rango:
+            detalles_fr = ", ".join([f"{j} (G{g})" for j, g in fuera_de_rango])
+            st.error(
+                f"🚫 **Grupo fuera de rango en {nombre_sala}** (máximo Grupo {MAX_GRUPOS_SALA}): {detalles_fr}."
+            )
+
+        if sin_numero:
+            st.warning(
+                f"⚠️ Los siguientes jugadores en **{nombre_sala}** no tienen número de grupo al final de su Rol "
+                f"(se ubicaron en el primer espacio libre): {', '.join(sin_numero)}"
+            )
 
         filas_tabla, reso_total, ipvp_total, ic_total = construir_filas_sala(
-            jugadores_ordenados,
+            grupos_sala,
             datos_jugadores,
             roles_tabla_jugadores,
             max_jugadores=MAX_JUGADORES_SALA,
@@ -481,12 +623,12 @@ def mostrar():
             use_container_width=True
         )
 
-        if jugadores_ordenados:
-            ipvp_promedio = ipvp_total / len(jugadores_ordenados)
-            ic_promedio = int(ic_total / len(jugadores_ordenados))
+        if jugadores_en_sala:
+            ipvp_promedio = ipvp_total / len(jugadores_en_sala)
+            ic_promedio = int(ic_total / len(jugadores_en_sala))
             st.markdown(
                 f"<div style='text-align: center; font-size: 0.9em; padding-bottom: 10px; color: #a0a0a0;'>"
-                f"👥 Jugadores: <b>{len(jugadores_ordenados)}/{MAX_JUGADORES_SALA}</b> | "
+                f"👥 Jugadores: <b>{len(jugadores_en_sala)}/{MAX_JUGADORES_SALA}</b> | "
                 f"💎 Reso Total: <b>{reso_total:,}</b> | "
                 f"🎯 iPVP Prom: <b>{ipvp_promedio:.3f}</b> | "
                 f"⚔️ IC Prom: <b>{ic_promedio:,}</b></div>",
@@ -504,7 +646,7 @@ def mostrar():
     st.info("💡 Copia este bloque para compartir el listado completo organizado por sala y grupo.")
 
     if len(todos_seleccionados) > 0:
-        resumen_texto = generar_resumen_salas(selecciones_ordenadas, datos_jugadores, roles_tabla_jugadores)
+        resumen_texto = generar_resumen_salas(grupos_por_sala, datos_jugadores, roles_tabla_jugadores)
         st.code(resumen_texto, language="text")
         st.divider()
     else:
@@ -531,48 +673,49 @@ def mostrar():
         fecha_evento_fmt = formatear_fecha_mensaje(fecha_seleccionada)
 
         for nombre_sala in SALAS_OFICIALES:
-            jugadores_sala = selecciones_ordenadas.get(nombre_sala, [])
+            grupos_sala = grupos_por_sala.get(nombre_sala, {})
+            total_sala = sum(len(lista) for lista in grupos_sala.values())
 
-            if jugadores_sala:
-                with st.expander(f"Mensajes para SALA {nombre_sala.upper()} ({len(jugadores_sala)} jugadores)"):
+            if total_sala > 0:
+                with st.expander(f"Mensajes para SALA {nombre_sala.upper()} ({total_sala} jugadores)"):
                     clan_nombre_actual = st.session_state.get('clan_nombre', 'Clan')
 
-                    for idx_jug, jugador in enumerate(jugadores_sala):
-                        st.markdown(f"**Para el jugador: {jugador}**")
+                    for num_grupo in sorted(grupos_sala.keys()):
+                        for jugador in grupos_sala[num_grupo]:
+                            st.markdown(f"**Para el jugador: {jugador}**")
 
-                        num_grupo = (idx_jug // JUGADORES_POR_GRUPO) + 1
-                        clase_asignada = datos_jugadores.get(jugador, {}).get('clase', 'Desconocida')
-                        rol_asignado = roles_mensaje_jugadores.get(jugador, "SIN ASIGNAR")
+                            clase_asignada = datos_jugadores.get(jugador, {}).get('clase', 'Desconocida')
+                            rol_asignado = roles_mensaje_jugadores.get(jugador, "SIN ASIGNAR")
 
-                        if es_vigilia:
-                            mensaje = (
-                                f"Hola *{jugador}* 👋\n\n"
-                                f"Te recuerdo que *hoy tenemos Vigilia de Espadas a las 20:00 hs. server* ⚔️🔥\n\n"
-                                f"Contamos especialmente con tu apoyo en:\n\n"
-                                f"🏛️ *SALA {nombre_sala.upper()}*\n"
-                                f"🛡️ *CLASE {clase_asignada}*\n"
-                                f"*ROL {rol_asignado}*\n\n"
-                                f"Tu participación es muy importante para el equipo y necesitamos que estés preparado para cumplir con esta función. 💪\n\n"
-                                f"¡Muchas gracias por tu compromiso y por darlo todo por el clan! ❤️🔥\n\n"
-                                f"*¡Vamos con toda por la victoria! 🏆🔥*\n\n"
-                                f"Atte.\n"
-                                f"*Admin. {clan_nombre_actual}*"
-                            )
-                        else:
-                            mensaje = construir_mensaje_guerra(
-                                jugador,
-                                fecha_evento_fmt,
-                                nombre_sala,
-                                num_grupo,
-                                rol_asignado,
-                                clase_asignada,
-                                clan_nombre_actual
-                            )
+                            if es_vigilia:
+                                mensaje = (
+                                    f"Hola *{jugador}* 👋\n\n"
+                                    f"Te recuerdo que *hoy tenemos Vigilia de Espadas a las 20:00 hs. server* ⚔️🔥\n\n"
+                                    f"Contamos especialmente con tu apoyo en:\n\n"
+                                    f"🏛️ *SALA {nombre_sala.upper()}*\n"
+                                    f"🛡️ *CLASE {clase_asignada}*\n"
+                                    f"*ROL {rol_asignado}*\n\n"
+                                    f"Tu participación es muy importante para el equipo y necesitamos que estés preparado para cumplir con esta función. 💪\n\n"
+                                    f"¡Muchas gracias por tu compromiso y por darlo todo por el clan! ❤️🔥\n\n"
+                                    f"*¡Vamos con toda por la victoria! 🏆🔥*\n\n"
+                                    f"Atte.\n"
+                                    f"*Admin. {clan_nombre_actual}*"
+                                )
+                            else:
+                                mensaje = construir_mensaje_guerra(
+                                    jugador,
+                                    fecha_evento_fmt,
+                                    nombre_sala,
+                                    num_grupo,
+                                    rol_asignado,
+                                    clase_asignada,
+                                    clan_nombre_actual
+                                )
 
-                        st.code(mensaje, language="text")
+                            st.code(mensaje, language="text")
 
-                        contenido_descarga += f"--- Copiar mensaje de: {jugador} ---\n"
-                        contenido_descarga += mensaje + "\n\n" + "=" * 50 + "\n\n"
+                            contenido_descarga += f"--- Copiar mensaje de: {jugador} ---\n"
+                            contenido_descarga += mensaje + "\n\n" + "=" * 50 + "\n\n"
 
         st.divider()
         st.download_button(
