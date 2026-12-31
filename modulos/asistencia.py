@@ -483,7 +483,7 @@ def mostrar():
                     )
                 if roles_sin_numero_rt:
                     st.warning(
-                        "⚠️ **Roles sin número de grupo al final:** "
+                        "⚠️ **Roles sin número de grupo:** "
                         + ", ".join([f"{nom} ({sala}: {rol})" for sala, nom, rol in roles_sin_numero_rt])
                     )
 
@@ -501,7 +501,7 @@ def mostrar():
                 # 2. Validación de Rol: obligatorio si tiene Sala asignada
                 missing_roles = df_editado[(df_editado["Sala de Guerra"] != "No asignado") & (df_editado["Rol"] == "Seleccione")]["Nombre"].tolist()
 
-                # 3. Validación de grupos según el número final del Rol
+                # 3. Validación de grupos según el número del Rol
                 grupos_excedidos, grupos_fuera_rango, roles_sin_numero = validar_grupos_por_sala(df_editado)
 
                 if exceeded_rooms:
@@ -543,7 +543,7 @@ def mostrar():
                         warnings_list = []
                         if roles_sin_numero:
                             warnings_list.append(
-                                "⚠️ **Roles sin número de grupo al final:** "
+                                "⚠️ **Roles sin número de grupo:** "
                                 + ", ".join([f"{nom} ({sala}: {rol})" for sala, nom, rol in roles_sin_numero])
                             )
                         datos_insert = []

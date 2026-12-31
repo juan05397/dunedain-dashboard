@@ -33,7 +33,11 @@ def extraer_numero_grupo_rol(rol_valor):
     texto = str(rol_valor).strip()
     if not texto or texto.lower() in ("seleccione", "sin asignar"):
         return None
-    match = re.search(r'(\d+)\s*$', texto)
+    # Priorizar prefijo tipo "G1: Defensa Torre Derecha" (tolerando espacios/emoji inicial)
+    match = re.search(r'(?i)^\W*g\s*(\d+)\b', texto)
+    if not match:
+        # Respaldo: primer número encontrado de izquierda a derecha
+        match = re.search(r'(\d+)', texto)
     if not match:
         return None
     num = int(match.group(1))
@@ -594,7 +598,7 @@ def mostrar():
 
         if sin_numero:
             st.warning(
-                f"⚠️ Los siguientes jugadores en **{nombre_sala}** no tienen número de grupo al final de su Rol "
+                f"⚠️ Los siguientes jugadores en **{nombre_sala}** no tienen número de grupo en su Rol "
                 f"(se ubicaron en el primer espacio libre): {', '.join(sin_numero)}"
             )
 
