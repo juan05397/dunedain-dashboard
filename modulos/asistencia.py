@@ -10,12 +10,70 @@ from database import (
     conectar_bd,
     obtener_ciclo_activo,
     obtener_ciclo_cerrado_para_fecha,
+    obtener_clases,
     obtener_eventos,
     obtener_roles,
     formatear_fecha_jsd,
     obtener_opciones_fechas_jsd
 )
 from modulos.armador_salas import SALAS_OFICIALES, MAX_JUGADORES_SALA, normalizar_sala_db
+
+
+def construir_resumen_salas_clases(df_resumen, clases_catalogo=None):
+    # Reunir clases del catálogo y las presentes en la grilla, excluyendo "Desconocida"
+    clases_map = {}
+    for fuente in (clases_catalogo or [], df_resumen["Clase"].dropna().tolist() if "Clase" in df_resumen.columns else []):
+        for c in fuente:
+            c_txt = str(c).strip()
+            if not c_txt:
+                continue
+            c_low = c_txt.lower()
+            if c_low in ("desconocida", "nan", "none"):
+                continue
+            if c_low not in clases_map:
+                clases_map[c_low] = c_txt
+
+    clases_ordenadas = sorted(clases_map.values(), key=lambda s: s.lower())
+
+    salas_col = df_resumen["Sala de Guerra"].astype(str).str.strip() if "Sala de Guerra" in df_resumen.columns else pd.Series([], dtype=str)
+    clases_col = df_resumen["Clase"].fillna("").astype(str).str.strip().str.lower() if "Clase" in df_resumen.columns else pd.Series([], dtype=str)
+
+    filas = []
+    for idx_batalla, sala in enumerate(SALAS_OFICIALES, start=1):
+        mask_sala = salas_col == sala
+        df_sala = df_resumen[mask_sala]
+        cantidad = int(len(df_sala))
+        if cantidad > 0:
+            reso_prom = int(round(float(pd.to_numeric(df_sala["Resonancia"], errors="coerce").fillna(0).mean())))
+            ic_prom = int(round(float(pd.to_numeric(df_sala["IC"], errors="coerce").fillna(0).mean())))
+            ipvp_prom = round(float(pd.to_numeric(df_sala["iPVP"], errors="coerce").fillna(0.0).mean()), 3)
+        else:
+            reso_prom = 0
+            ic_prom = 0
+            ipvp_prom = 0.0
+
+        fila = {
+            "Batalla": idx_batalla,
+            "Categoría": sala,
+            "Jugadores": cantidad,
+            "Resonancia prom.": reso_prom,
+            "IC prom.": ic_prom,
+            "iPVP prom.": ipvp_prom
+        }
+
+        clases_sala_low = clases_col[mask_sala]
+        for clase_nombre in clases_ordenadas:
+            fila[clase_nombre] = int((clases_sala_low == clase_nombre.lower()).sum())
+
+        filas.append(fila)
+
+    columnas_stats = ["Batalla", "Categoría", "Jugadores", "Resonancia prom.", "IC prom.", "iPVP prom."] + clases_ordenadas
+    df_stats_salas = pd.DataFrame(filas, columns=columnas_stats)
+
+    jugadores_asignados = int((salas_col != "No asignado").sum())
+    sin_asignar = int((salas_col == "No asignado").sum())
+
+    return df_stats_salas, jugadores_asignados, sin_asignar, clases_ordenadas
 
 
 @st.cache_data(ttl=60)
@@ -33,7 +91,7 @@ def obtener_miembros_asistencia(evento_id, fecha_str, clan_id=None, incluir_inac
             m.nombre AS Nombre,
             m.clase AS Clase,
             m.resonancia AS Resonancia,
-            COALESCE(m.ipvp, 0.0) AS iPVP,
+            ROUND((COALESCE(m.armadura, 0) + COALESCE(m.penetracion_armadura, 0) + COALESCE(m.potencia, 0) + COALESCE(m.resistencia, 0)) / 10000.0, 3) AS iPVP,
             m.ic AS IC,
             a.intencion,
             a.sala_asignada,
@@ -179,7 +237,7 @@ def mostrar():
                 f"🔒 **Modo Solo Consulta:** La fecha seleccionada corresponde a un ciclo cerrado (**{ciclo_cerrado_info}**). Los datos solo se pueden visualizar y no admiten cambios."
             )
         else:
-            st.info("💡 Haz doble clic sobre 'iPVP', 'Intención de Voto', 'Sala de Guerra', 'Rol' o 'Asistencia Real' para editar los campos.")
+            st.info("💡 Haz doble clic sobre 'Intención de Voto', 'Sala de Guerra', 'Rol' o 'Asistencia Real' para editar los campos. La columna 'iPVP' se calcula automáticamente.")
 
         # Cargar roles dinámicos desde la base de datos
         try:
@@ -263,7 +321,7 @@ def mostrar():
                 "Nombre": st.column_config.TextColumn("Nombre / Jugador", disabled=True),
                 "Clase": st.column_config.TextColumn("Clase", disabled=True),
                 "Resonancia": st.column_config.NumberColumn("Resonancia", disabled=True, format="%d"),
-                "iPVP": st.column_config.NumberColumn("iPVP", min_value=0.0, step=0.001, format="%.3f"),
+                "iPVP": st.column_config.NumberColumn("iPVP", disabled=True, format="%.3f"),
                 "IC": st.column_config.NumberColumn("IC", disabled=True, format="%d"),
                 "Intención de Voto": st.column_config.SelectboxColumn(
                     "Intención de Voto",
@@ -296,7 +354,7 @@ def mostrar():
                 df_editado = st.data_editor(
                     df_base_editor,
                     column_config=config_columnas,
-                    disabled=["Num Activo", "Nombre", "Clase", "Resonancia", "IC"],
+                    disabled=["Num Activo", "Nombre", "Clase", "Resonancia", "iPVP", "IC"],
                     use_container_width=True,
                     hide_index=True,
                     key=f"editor_asistencia_salas_grid_{contexto_grilla}_v{editor_ver}"
@@ -326,6 +384,82 @@ def mostrar():
                     st.metric("⚪ NO VOTO", no_voto)
                 with col_v5:
                     st.metric("✅ ASISTIERON", asistencia_real)
+
+                st.write("")
+                st.markdown("##### ⚔️ Distribución de Salas y Clases en Tiempo Real")
+
+                try:
+                    df_clases_cat = obtener_clases()
+                    clases_catalogo = df_clases_cat["nombre"].dropna().astype(str).tolist() if not df_clases_cat.empty else []
+                except Exception:
+                    clases_catalogo = []
+
+                df_stats_salas, jugadores_asignados, sin_asignar, clases_ordenadas = construir_resumen_salas_clases(
+                    df_resumen,
+                    clases_catalogo
+                )
+
+                cols_salas_kpi = st.columns(6)
+                with cols_salas_kpi[0]:
+                    st.metric("✅ Jugadores asignados", jugadores_asignados)
+                with cols_salas_kpi[1]:
+                    st.metric("⚪ Sin asignar", sin_asignar)
+
+                for i_s, sala_nom in enumerate(SALAS_OFICIALES):
+                    cant_s = int(df_stats_salas.loc[df_stats_salas["Categoría"] == sala_nom, "Jugadores"].iloc[0])
+                    if cant_s > MAX_JUGADORES_SALA:
+                        delta_txt = f"Excedida (+{cant_s - MAX_JUGADORES_SALA})"
+                        delta_col = "inverse"
+                    elif cant_s == MAX_JUGADORES_SALA:
+                        delta_txt = "Completa"
+                        delta_col = "normal"
+                    else:
+                        delta_txt = f"{MAX_JUGADORES_SALA - cant_s} libres"
+                        delta_col = "off"
+                    with cols_salas_kpi[i_s + 2]:
+                        st.metric(
+                            f"🏛️ {sala_nom}",
+                            f"{cant_s} / {MAX_JUGADORES_SALA}",
+                            delta=delta_txt,
+                            delta_color=delta_col
+                        )
+
+                def _estilo_jugadores(val):
+                    try:
+                        n = int(val)
+                    except Exception:
+                        return ""
+                    if n > MAX_JUGADORES_SALA:
+                        return "background-color: #f8d7da; color: #721c24; font-weight: bold;"
+                    if n == MAX_JUGADORES_SALA:
+                        return "background-color: #d4edda; color: #155724; font-weight: bold;"
+                    if n == 0:
+                        return "color: #7f8c8d;"
+                    return "font-weight: bold;"
+
+                def _estilo_clase(val):
+                    try:
+                        n = int(val)
+                    except Exception:
+                        return ""
+                    if n > 0:
+                        return "background-color: rgba(212, 175, 55, 0.18); font-weight: bold;"
+                    return "color: #7f8c8d;"
+
+                styler_stats = df_stats_salas.style.map(_estilo_jugadores, subset=["Jugadores"])
+                if clases_ordenadas:
+                    styler_stats = styler_stats.map(_estilo_clase, subset=clases_ordenadas)
+                styler_stats = styler_stats.format({
+                    "Resonancia prom.": "{:,.0f}",
+                    "IC prom.": "{:,.0f}",
+                    "iPVP prom.": "{:.3f}"
+                })
+
+                st.dataframe(
+                    styler_stats,
+                    use_container_width=True,
+                    hide_index=True
+                )
 
                 st.write("")
 
@@ -367,7 +501,6 @@ def mostrar():
                         warnings_list = []
                         datos_insert = []
                         datos_update = []
-                        datos_ipvp_update = []
 
                         # Paso C: Preparación en Memoria
                         for index, row in df_editado.iterrows():
@@ -377,8 +510,6 @@ def mostrar():
                             sala_ui = row['Sala de Guerra']
                             rol_ui = row['Rol']
                             asistencia_ui = row['Asistencia Real']
-                            ipvp_val = round(float(row['iPVP']), 3) if pd.notna(row['iPVP']) else 0.0
-                            datos_ipvp_update.append((ipvp_val, miembro_id))
 
                             # Mapear de regreso a formato de base de datos
                             intencion_db = ui_to_db_intencion.get(intencion_ui, 'No votó')
@@ -401,11 +532,6 @@ def mostrar():
                                 datos_insert.append((miembro_id, int(evento_id), ciclo, str(fecha_evento), intencion_db, sala_db, habilidad_db, asistio_realmente_db, clan_id_actual))
 
                         # Paso D: Ejecución Bulk
-                        if datos_ipvp_update:
-                            cursor_save.executemany(
-                                "UPDATE miembros SET ipvp = ? WHERE id = ?",
-                                datos_ipvp_update
-                            )
                         if datos_update:
                             cursor_save.executemany(
                                 """UPDATE asistencia 

@@ -14,6 +14,7 @@ if (
     or not hasattr(database, "obtener_roles")
     or not hasattr(database, "obtener_ciclo_cerrado_para_fecha")
     or not hasattr(database, "obtener_opciones_fechas_jsd")
+    or not hasattr(database, "calcular_ipvp")
 ):
     database = importlib.reload(database)
     st.cache_data.clear()

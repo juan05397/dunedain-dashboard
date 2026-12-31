@@ -335,6 +335,20 @@ def rotar_miembro_clan(miembro_id, clan_destino_id):
     st.cache_data.clear()
 
 
+def calcular_ipvp(armadura=0, penetracion_armadura=0, potencia=0, resistencia=0):
+    def _num(val):
+        if val is None or pd.isna(val) or str(val).strip() == "":
+            return 0.0
+        try:
+            num = float(val)
+            return 0.0 if pd.isna(num) else num
+        except Exception:
+            return 0.0
+
+    total = _num(armadura) + _num(penetracion_armadura) + _num(potencia) + _num(resistencia)
+    return round(total / 10000.0, 3)
+
+
 @st.cache_data(ttl=60)
 def obtener_roster_activos(clan_id=None):
     if clan_id is None:
@@ -344,7 +358,18 @@ def obtener_roster_activos(clan_id=None):
             clan_id = 1
     conexion = conectar_bd()
     df = pd.read_sql_query(
-        "SELECT id, nombre, clase, resonancia, COALESCE(ipvp, 0.0) AS ipvp, ic, telefono, clan_id FROM miembros WHERE estado='Activo' AND clan_id = ? ORDER BY nombre",
+        """SELECT
+               id,
+               nombre,
+               clase,
+               resonancia,
+               ROUND((COALESCE(armadura, 0) + COALESCE(penetracion_armadura, 0) + COALESCE(potencia, 0) + COALESCE(resistencia, 0)) / 10000.0, 3) AS ipvp,
+               ic,
+               telefono,
+               clan_id
+           FROM miembros
+           WHERE estado='Activo' AND clan_id = ?
+           ORDER BY nombre""",
         conexion,
         params=(int(clan_id),)
     )
